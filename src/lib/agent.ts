@@ -1,15 +1,23 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type {
   BetaContentBlock,
+  BetaImageBlockParam,
   BetaMessage,
   BetaMessageParam,
+  BetaRequestDocumentBlock,
   BetaTextBlockParam,
   BetaTool,
   BetaToolResultBlockParam,
   BetaToolUseBlock,
 } from "@anthropic-ai/sdk/resources/beta/messages/messages";
+import fs from "fs";
+import path from "path";
+import { CONVERT_TARGETS, convertFile, converterAvailable, NO_CONVERTER_MSG, type Target } from "./convert";
 import { db, newId } from "./db";
-import { generateDocument, generatePresentation, generateSpreadsheet, type OutputFile } from "./docs/generate";
+import { meaningfulLength } from "./extract";
+import { generateDocument, generatePresentation, generateSpreadsheet, saveOutput, type OutputFile } from "./docs/generate";
+import { REF_DIR } from "./paths";
+import { IMAGE_MEDIA, pdfPageCount, pdfSlice, VISUAL_MAX_BYTES, VISUAL_MAX_PAGES } from "./visual";
 import { DokumenSchema, ExcelSchema, parseInput, PersembahanSchema } from "./docs/schema";
 import { getSettings } from "./settings";
 import { STAFF, type StaffId } from "./staff";
@@ -83,15 +91,38 @@ const TOOLS: BetaTool[] = [
   {
     name: "baca_rujukan",
     description:
-      "Baca kandungan teks penuh satu dokumen rujukan berdasarkan ID daripada senarai_rujukan. " +
-      "Dokumen panjang dipulangkan sebahagian demi sebahagian; guna 'mula' untuk sambung membaca.",
+      "Baca satu dokumen rujukan berdasarkan ID daripada senarai_rujukan. " +
+      "paparan='teks' (lalai): teks sahaja, murah dan pantas, sesuai untuk dokumen biasa. " +
+      "paparan='visual': kamu nampak halaman sebenar seperti manusia (susun atur, jadual, cop, tandatangan, carta). " +
+      "Guna 'visual' untuk PDF imbasan/gambar, jadual yang perlu disalin tepat (cth PDF ke Excel), borang, " +
+      "atau apabila teks kelihatan bercampur. Gambar sentiasa dibaca secara visual. " +
+      `Bacaan visual maksimum ${VISUAL_MAX_PAGES} halaman sekali; guna halaman_mula/halaman_akhir untuk dokumen panjang.`,
     input_schema: {
       type: "object",
       properties: {
         id: { type: "string", description: "ID rujukan" },
-        mula: { type: "integer", description: "Kedudukan aksara untuk mula membaca (lalai 0)" },
+        paparan: { type: "string", enum: ["teks", "visual"] },
+        mula: { type: "integer", description: "Untuk paparan teks: kedudukan aksara untuk sambung membaca (lalai 0)" },
+        halaman_mula: { type: "integer", description: "Untuk paparan visual: halaman pertama (bermula 1)" },
+        halaman_akhir: { type: "integer", description: "Untuk paparan visual: halaman terakhir (termasuk)" },
       },
       required: ["id"],
+    },
+  },
+  {
+    name: "tukar_format",
+    description:
+      "Tukar format fail rujukan secara TEPAT tanpa mengubah kandungan atau susun atur (guna LibreOffice, tiada AI): " +
+      "Word/Excel/PowerPoint ke PDF, atau format lama (.doc/.xls/.ppt) ke .docx/.xlsx/.pptx. " +
+      "Guna ini apabila Master hanya mahu format bertukar. " +
+      "Untuk PDF ke Word/Excel/PowerPoint, alat ini TIDAK boleh digunakan: baca PDF (visual jika ada jadual atau imbasan) dan bina semula dengan jana_dokumen/jana_excel/jana_powerpoint.",
+    input_schema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "ID rujukan" },
+        ke: { type: "string", enum: ["pdf", "docx", "xlsx", "pptx"] },
+      },
+      required: ["id", "ke"],
     },
   },
   {
@@ -235,6 +266,9 @@ Cara bekerja:
 6. Selepas fail dijana, beri ringkasan pendek (2-5 baris): apa yang disediakan dan perkara yang Master perlu semak atau isi. Jangan ulang seluruh kandungan dokumen dalam chat.
 7. Jika Master minta pindaan, jana semula fail versi baharu dengan pindaan itu (tambah _v2, _v3 pada nama fail).
 8. Format tarikh Malaysia, cth "7 Disember 2026". Mata wang: RM.
+9. Tukar format:
+   - Word/Excel/PowerPoint ke PDF, atau .doc/.xls/.ppt ke format baharu: guna tukar_format (hasil sama 100% seperti asal).
+   - PDF atau gambar ke Word/Excel/PowerPoint: baca dengan baca_rujukan (paparan 'visual' jika ada jadual, borang atau imbasan), kemudian bina semula dengan alat jana_. Salin nombor dan nama dengan tepat; jangan ringkaskan kecuali diminta. Beritahu Master ini versi yang dibina semula (susun atur asal tidak sama 100%) dan minta Master semak angka penting.
 
 Maklumat organisasi:
 ${org || "(belum ditetapkan dalam Tetapan)"}
@@ -250,38 +284,101 @@ Tarikh hari ini: ${formatTarikh(new Date())}.`;
 function listReferences(staff: StaffId): string {
   const rows = db()
     .prepare(
-      "SELECT id, nama, staf, length(teks) AS aksara, catatan, dicipta FROM rujukan WHERE staf IN (?, 'semua') ORDER BY dicipta DESC LIMIT 200",
+      "SELECT id, nama, staf, jenis, halaman, length(teks) AS aksara, COALESCE(bermakna, length(teks)) AS bermakna, catatan, dicipta FROM rujukan WHERE staf IN (?, 'semua') ORDER BY dicipta DESC LIMIT 200",
     )
-    .all(staff) as { id: string; nama: string; staf: string; aksara: number; catatan: string; dicipta: number }[];
+    .all(staff) as {
+    id: string;
+    nama: string;
+    staf: string;
+    jenis: string;
+    halaman: number | null;
+    aksara: number;
+    bermakna: number;
+    catatan: string;
+    dicipta: number;
+  }[];
   if (!rows.length) return "Tiada dokumen rujukan dimuat naik lagi.";
   return JSON.stringify(
     rows.map((r) => ({
       id: r.id,
       nama: r.nama,
       untuk: r.staf === "semua" ? "semua staf" : "kamu",
+      jenis: r.jenis,
+      halaman: r.halaman ?? undefined,
       aksara: r.aksara,
+      perlu_visual: r.bermakna < 100 && (r.jenis === "pdf" || r.jenis in IMAGE_MEDIA) ? true : undefined,
       catatan: r.catatan || undefined,
       dimuat_naik: new Date(r.dicipta).toISOString().slice(0, 10),
     })),
   );
 }
 
-function readReference(staff: StaffId, id: string, start = 0): { text: string; nama?: string } {
-  const row = db()
-    .prepare("SELECT nama, teks FROM rujukan WHERE id = ? AND staf IN (?, 'semua')")
-    .get(id, staff) as { nama: string; teks: string } | undefined;
-  if (!row) return { text: `Rujukan dengan ID "${id}" tidak dijumpai.` };
+type RefRow = { nama: string; teks: string; jenis: string; fail_simpan: string; halaman: number | null };
+
+function getRef(staff: StaffId, id: string): RefRow | undefined {
+  return db()
+    .prepare("SELECT nama, teks, jenis, fail_simpan, halaman FROM rujukan WHERE id = ? AND staf IN (?, 'semua')")
+    .get(id, staff) as RefRow | undefined;
+}
+
+function readReferenceText(row: RefRow, start = 0): string {
   const from = Math.max(0, start);
   const chunk = row.teks.slice(from, from + READ_CHUNK);
   const end = from + chunk.length;
   const more = end < row.teks.length;
   const header = `Dokumen: ${row.nama}\nAksara ${from}-${end} daripada ${row.teks.length}${more ? ` (masih ada lagi; panggil semula dengan mula=${end})` : ""}\n\n`;
-  return { text: header + (chunk || "(dokumen ini tiada teks yang boleh dibaca; mungkin fail imbasan)"), nama: row.nama };
+  if (meaningfulLength(row.teks) < 100) {
+    return header + "(Dokumen ini hampir tiada teks; ia imbasan atau gambar. Baca semula dengan paparan='visual'.)";
+  }
+  return header + chunk;
+}
+
+type VisualContent = Array<BetaTextBlockParam | BetaImageBlockParam | BetaRequestDocumentBlock>;
+
+async function readReferenceVisual(row: RefRow, from?: number, to?: number): Promise<VisualContent | string> {
+  const file = path.join(REF_DIR, row.fail_simpan);
+  if (!fs.existsSync(file)) return "Fail asal rujukan ini tidak dijumpai pada server.";
+  let buf: Buffer = fs.readFileSync(file);
+
+  const media = IMAGE_MEDIA[row.jenis];
+  if (media) {
+    return [
+      { type: "text", text: `Gambar: ${row.nama}` },
+      { type: "image", source: { type: "base64", media_type: media, data: buf.toString("base64") } },
+    ];
+  }
+
+  let total = row.halaman;
+  if (row.jenis !== "pdf") {
+    // Word/Excel/PowerPoint: tukar ke PDF dahulu supaya susun atur sebenar boleh dilihat.
+    if (!CONVERT_TARGETS[row.jenis]?.includes("pdf")) return "Paparan visual tidak tersedia untuk jenis fail ini. Guna paparan='teks'.";
+    if (!converterAvailable()) return `Paparan visual untuk fail ${row.jenis} perlukan LibreOffice. Guna paparan='teks'.`;
+    buf = await convertFile(buf, row.jenis, "pdf");
+    total = null;
+  }
+
+  total = total ?? (await pdfPageCount(buf)) ?? 1;
+  const start = Math.min(Math.max(1, from ?? 1), total);
+  const end = Math.min(total, to ?? start + VISUAL_MAX_PAGES - 1, start + VISUAL_MAX_PAGES - 1);
+  const slice = await pdfSlice(buf, start, end);
+  if (slice.length > VISUAL_MAX_BYTES) {
+    return `Halaman ${start}-${end} terlalu besar untuk dibaca sekali (${Math.round(slice.length / 1048576)}MB). Baca bahagian yang lebih kecil (kurangkan julat halaman).`;
+  }
+  const more = end < total ? ` Masih ada halaman ${end + 1}-${total}; panggil semula dengan halaman_mula=${end + 1}.` : "";
+  return [
+    { type: "text", text: `Dokumen: ${row.nama}. Paparan visual halaman ${start}-${end} daripada ${total}.${more}` },
+    {
+      type: "document",
+      title: row.nama,
+      source: { type: "base64", media_type: "application/pdf", data: slice.toString("base64") },
+    },
+  ];
 }
 
 const TOOL_LABEL: Record<string, string> = {
   senarai_rujukan: "Menyemak senarai dokumen rujukan",
   baca_rujukan: "Membaca dokumen rujukan",
+  tukar_format: "Menukar format fail",
   jana_dokumen: "Menyediakan dokumen",
   jana_powerpoint: "Menyediakan slaid PowerPoint",
   jana_excel: "Menyediakan fail Excel",
@@ -299,11 +396,38 @@ async function runTool(
       case "senarai_rujukan":
         return { type: "tool_result", tool_use_id: tool.id, content: listReferences(staff) };
       case "baca_rujukan": {
-        const input = tool.input as { id?: unknown; mula?: unknown };
+        const input = tool.input as { id?: unknown; paparan?: unknown; mula?: unknown; halaman_mula?: unknown; halaman_akhir?: unknown };
         if (typeof input.id !== "string") return err("Parameter 'id' diperlukan.");
-        const r = readReference(staff, input.id, typeof input.mula === "number" ? input.mula : 0);
-        if (r.nama) emit({ type: "alat", label: `Membaca: ${r.nama}` });
-        return { type: "tool_result", tool_use_id: tool.id, content: r.text };
+        const row = getRef(staff, input.id);
+        if (!row) return err(`Rujukan dengan ID "${input.id}" tidak dijumpai.`);
+        const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.floor(v) : undefined);
+        const visual = input.paparan === "visual" || row.jenis in IMAGE_MEDIA;
+        emit({ type: "alat", label: `${visual ? "Meneliti (visual)" : "Membaca"}: ${row.nama}` });
+        if (!visual) return { type: "tool_result", tool_use_id: tool.id, content: readReferenceText(row, num(input.mula) ?? 0) };
+        const content = await readReferenceVisual(row, num(input.halaman_mula), num(input.halaman_akhir));
+        return typeof content === "string" ? err(content) : { type: "tool_result", tool_use_id: tool.id, content };
+      }
+      case "tukar_format": {
+        const input = tool.input as { id?: unknown; ke?: unknown };
+        if (typeof input.id !== "string") return err("Parameter 'id' diperlukan.");
+        const ke = input.ke as Target;
+        if (!["pdf", "docx", "xlsx", "pptx"].includes(ke)) return err("Parameter 'ke' mesti pdf, docx, xlsx atau pptx.");
+        if (!converterAvailable()) return err(NO_CONVERTER_MSG);
+        const row = getRef(staff, input.id);
+        if (!row) return err(`Rujukan dengan ID "${input.id}" tidak dijumpai.`);
+        const allowed = CONVERT_TARGETS[row.jenis] ?? [];
+        if (!allowed.includes(ke)) {
+          return err(
+            `Fail .${row.jenis} tidak boleh ditukar terus ke .${ke}` +
+              (allowed.length ? ` (boleh: ${allowed.join(", ")}).` : ".") +
+              (row.jenis === "pdf" || row.jenis in IMAGE_MEDIA ? " Baca dokumen dan bina semula dengan alat jana_." : ""),
+          );
+        }
+        const out = await convertFile(fs.readFileSync(path.join(REF_DIR, row.fail_simpan)), row.jenis, ke);
+        const base = row.nama.replace(/\.[^.]+$/, "");
+        const f = saveOutput(out, base, ke, staff, conversationId);
+        emit({ type: "fail", fail: f });
+        return { type: "tool_result", tool_use_id: tool.id, content: JSON.stringify({ berjaya: true, fail: [f] }) };
       }
       case "jana_dokumen":
       case "jana_powerpoint":

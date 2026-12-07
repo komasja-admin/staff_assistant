@@ -53,6 +53,11 @@ function open(): Database.Database {
       nilai TEXT NOT NULL
     );
   `);
+  // Migrasi: bilangan halaman PDF (untuk bacaan visual).
+  const cols = db.prepare("PRAGMA table_info(rujukan)").all() as { name: string }[];
+  if (!cols.some((c) => c.name === "halaman")) db.exec("ALTER TABLE rujukan ADD COLUMN halaman INTEGER");
+  // Migrasi: bilangan aksara bermakna (tanpa penanda halaman) untuk kesan imbasan.
+  if (!cols.some((c) => c.name === "bermakna")) db.exec("ALTER TABLE rujukan ADD COLUMN bermakna INTEGER");
   return db;
 }
 

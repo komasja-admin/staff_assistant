@@ -109,7 +109,13 @@ export default function Chat({ staf, initialId }: { staf: StaffId; initialId: st
     setUploading(false);
     if (fileRef.current) fileRef.current.value = "";
     if (d.disimpan?.length) setAttachments((a) => [...a, ...d.disimpan.map((x: Attachment) => ({ id: x.id, nama: x.nama }))]);
-    const notes = [...(d.ralat ?? []), ...(d.disimpan ?? []).filter((x: { amaran?: string }) => x.amaran).map((x: { nama: string; amaran: string }) => `${x.nama}: ${x.amaran}`)];
+    // Amaran "dibaca secara visual" bukan masalah, jadi tidak dipaparkan.
+    const notes = [
+      ...(d.ralat ?? []),
+      ...(d.disimpan ?? [])
+        .filter((x: { amaran?: string }) => x.amaran && !x.amaran.includes("visual"))
+        .map((x: { nama: string; amaran: string }) => `${x.nama}: ${x.amaran}`),
+    ];
     if (notes.length) alert(notes.join("\n"));
   }
 
@@ -164,7 +170,14 @@ export default function Chat({ staf, initialId }: { staf: StaffId; initialId: st
               return [...p, { kind: "assistant", teks: ev.teks }];
             });
           } else if (ev.type === "alat") {
-            setItems((p) => [...p, { kind: "alat", label: ev.label }]);
+            setItems((p) => {
+              // Gantikan label umum "Membaca dokumen rujukan" dengan nama dokumen yang sebenar.
+              const last = p[p.length - 1];
+              if (last?.kind === "alat" && last.label === "Membaca dokumen rujukan" && /^(Membaca|Meneliti)/.test(ev.label)) {
+                return [...p.slice(0, -1), { kind: "alat", label: ev.label }];
+              }
+              return [...p, { kind: "alat", label: ev.label }];
+            });
           } else if (ev.type === "fail") {
             setItems((p) => [...p, { kind: "fail", fail: ev.fail }]);
           } else if (ev.type === "ralat") {
@@ -370,7 +383,7 @@ export default function Chat({ staf, initialId }: { staf: StaffId; initialId: st
                 ref={fileRef}
                 type="file"
                 multiple
-                accept=".docx,.pdf,.pptx,.xlsx,.txt,.md,.csv"
+                accept=".docx,.pdf,.pptx,.xlsx,.doc,.xls,.ppt,.odt,.ods,.odp,.rtf,.txt,.md,.csv,.jpg,.jpeg,.png,.webp"
                 className="hidden"
                 onChange={(e) => upload(e.target.files)}
               />

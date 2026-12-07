@@ -4,9 +4,10 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { STAFF, STAFF_IDS, type StaffId } from "@/lib/staff";
 
+type Owner = StaffId | "tukar";
 type F = {
   id: string;
-  staf: StaffId;
+  staf: Owner;
   nama: string;
   format: string;
   saiz: number;
@@ -19,7 +20,7 @@ const ICON: Record<string, string> = { docx: "📄", pdf: "📕", pptx: "📊", 
 
 export default function ArkibPage() {
   const [files, setFiles] = useState<F[]>([]);
-  const [staf, setStaf] = useState<StaffId | "">("");
+  const [staf, setStaf] = useState<Owner | "">("");
   const [q, setQ] = useState("");
 
   const load = useCallback(async () => {
@@ -55,11 +56,12 @@ export default function ArkibPage() {
             placeholder="Cari nama fail..."
             className="rounded-lg border border-gray-300 px-3 py-2 text-sm flex-1 min-w-[200px]"
           />
-          <select value={staf} onChange={(e) => setStaf(e.target.value as StaffId | "")} className="rounded-lg border border-gray-300 px-3 py-2 text-sm">
+          <select value={staf} onChange={(e) => setStaf(e.target.value as Owner | "")} className="rounded-lg border border-gray-300 px-3 py-2 text-sm">
             <option value="">Semua staf</option>
             {STAFF_IDS.map((s) => (
               <option key={s} value={s}>{STAFF[s].nama}</option>
             ))}
+            <option value="tukar">Tukar Format</option>
           </select>
         </div>
 
@@ -71,7 +73,7 @@ export default function ArkibPage() {
               <div className="flex-1 min-w-[200px]">
                 <p className="font-medium text-sm">{f.nama}</p>
                 <p className="text-xs text-gray-500">
-                  {STAFF[f.staf]?.nama} · {new Date(f.dicipta).toLocaleString("ms-MY", { dateStyle: "medium", timeStyle: "short" })} ·{" "}
+                  {f.staf === "tukar" ? "Tukar Format" : STAFF[f.staf]?.nama} · {new Date(f.dicipta).toLocaleString("ms-MY", { dateStyle: "medium", timeStyle: "short" })} ·{" "}
                   {Math.max(1, Math.round(f.saiz / 1024))} KB
                   {f.perbualan_id && f.perbualan_tajuk && (
                     <>

@@ -17,7 +17,8 @@ export interface OutputFile {
   saiz: number;
 }
 
-function save(buf: Buffer, baseName: string, ext: string, staff: StaffId, conversationId: string | null): OutputFile {
+/** Simpan fail output. Pemilik ialah staf, atau "tukar" untuk halaman Tukar Format. */
+export function saveOutput(buf: Buffer, baseName: string, ext: string, staff: StaffId | "tukar", conversationId: string | null): OutputFile {
   const id = newId();
   const stored = `${id}.${ext}`;
   fs.writeFileSync(path.join(OUTPUT_DIR, stored), buf);
@@ -33,15 +34,15 @@ function save(buf: Buffer, baseName: string, ext: string, staff: StaffId, conver
 export async function generateDocument(d: Dokumen, staff: StaffId, conv: string | null): Promise<OutputFile[]> {
   const lh = getLetterhead();
   const out: OutputFile[] = [];
-  if (d.format === "docx" || d.format === "docx_dan_pdf") out.push(save(await buildDocx(d, lh), d.nama_fail, "docx", staff, conv));
-  if (d.format === "pdf" || d.format === "docx_dan_pdf") out.push(save(await buildPdf(d, lh), d.nama_fail, "pdf", staff, conv));
+  if (d.format === "docx" || d.format === "docx_dan_pdf") out.push(saveOutput(await buildDocx(d, lh), d.nama_fail, "docx", staff, conv));
+  if (d.format === "pdf" || d.format === "docx_dan_pdf") out.push(saveOutput(await buildPdf(d, lh), d.nama_fail, "pdf", staff, conv));
   return out;
 }
 
 export async function generatePresentation(p: Persembahan, staff: StaffId, conv: string | null): Promise<OutputFile[]> {
-  return [save(await buildPptx(p, getLetterhead()), p.nama_fail, "pptx", staff, conv)];
+  return [saveOutput(await buildPptx(p, getLetterhead()), p.nama_fail, "pptx", staff, conv)];
 }
 
 export async function generateSpreadsheet(x: ExcelDoc, staff: StaffId, conv: string | null): Promise<OutputFile[]> {
-  return [save(await buildXlsx(x, getLetterhead()), x.nama_fail, "xlsx", staff, conv)];
+  return [saveOutput(await buildXlsx(x, getLetterhead()), x.nama_fail, "xlsx", staff, conv)];
 }

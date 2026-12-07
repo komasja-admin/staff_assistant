@@ -16,6 +16,10 @@ Semua fail ada kepala surat dengan logo KOMASJA.
 - **Log masuk Master**: satu akaun, kata laluan disimpan sebagai hash, sesi tamat selepas 12 jam, sekatan selepas 5 kali salah.
 - **Chat dengan setiap staf**: sejarah perbualan disimpan. Boleh minta pindaan ("tukar tarikh", "tambah bajet"), dan staf akan jana versi baharu.
 - **Dokumen rujukan**: muat naik kertas kerja lama atau templat (.docx, .pdf, .pptx, .xlsx). Staf baca dan ikut struktur serta gaya bahasa dokumen itu, kemudian kemas kini kandungan mengikut projek semasa. Rujukan boleh diberikan kepada staf tertentu atau semua staf. Boleh juga dilampirkan terus dalam chat (📎).
+- **Staf "nampak" dokumen**: PDF imbasan, gambar (JPG/PNG), jadual, borang dan susun atur dibaca secara visual,
+  sama seperti manusia melihat halaman. Sesuai untuk "tukar jadual dalam PDF ni ke Excel" atau "taip semula surat imbasan ni".
+- **Tukar Format (tanpa AI, percuma)**: Word, Excel atau PowerPoint ke PDF, dan format lama (.doc, .xls, .ppt) ke .docx, .xlsx, .pptx.
+  Hasilnya sama 100% seperti fail asal. Boleh guna di halaman **Tukar Format** atau minta staf dalam chat.
 - **Arkib fail**: semua fail yang pernah dijana, boleh dicari dan dimuat turun semula.
 - **Tetapan**: alamat, telefon dan e-mel untuk kepala surat, serta **arahan tetap** untuk setiap staf (cth format nombor rujukan, nama penandatangan).
 
@@ -23,6 +27,11 @@ Semua fail ada kepala surat dengan logo KOMASJA.
 
 - Node.js 22 atau lebih baharu
 - Kunci API Claude (https://platform.claude.com, menu API Keys). Bayaran ikut penggunaan.
+- **LibreOffice** (percuma, https://www.libreoffice.org) untuk Tukar Format, fail format lama (.doc/.xls/.ppt),
+  dan paparan visual fail Word/Excel/PowerPoint. Tanpa LibreOffice, sistem tetap berjalan tetapi fungsi ini dimatikan.
+  - Windows / Mac: pasang seperti aplikasi biasa. Sistem akan cari lokasinya secara automatik.
+  - Ubuntu / Debian: `sudo apt install -y libreoffice-core libreoffice-writer libreoffice-calc libreoffice-impress`
+  - Jika dipasang di lokasi lain, tetapkan `SOFFICE_PATH` dalam `.env`.
 
 ## Pasang & jalankan
 
@@ -85,6 +94,9 @@ Anggaran kasar dengan Opus 5.5 (USD 4 / USD 20 bagi setiap sejuta token input / 
 satu memo lebih kurang USD 0.05–0.15, dan satu kertas kerja panjang yang ikut rujukan lebih kurang USD 0.30–0.80.
 Semak penggunaan sebenar di https://platform.claude.com.
 
+Bacaan visual (PDF/gambar) guna lebih banyak token berbanding teks, kira-kira USD 0.01–0.03 bagi setiap halaman.
+Staf hanya guna paparan visual bila perlu (imbasan, jadual, borang), dan maksimum 20 halaman sekali baca.
+
 Sistem ini menghidupkan *server-side fallback* (`fallbacks: "default"`). Jika model utama menolak sesuatu permintaan,
 API cuba semula secara automatik dengan model lain.
 
@@ -92,8 +104,10 @@ API cuba semula secara automatik dengan model lain.
 
 - Staf menghasilkan **fail baharu** dengan format KOMASJA (kepala surat, Arial, jadual). Fail Word asal tidak diubah terus,
   tetapi struktur, tajuk dan gaya bahasanya diikut.
-- PDF imbasan (gambar) tidak dapat dibaca. Guna PDF yang ada teks, atau fail Word asal.
-- Fail format lama `.doc`, `.ppt` dan `.xls` perlu disimpan semula sebagai `.docx`, `.pptx` dan `.xlsx`.
+- PDF ke Word/Excel/PowerPoint ialah **bina semula** oleh staf AI (isi dan jadual disalin, susun atur asal tidak sama 100%).
+  Semak nombor penting. Tukar Format tepat hanya untuk Word/Excel/PowerPoint ke PDF dan format lama ke format baharu.
+- Gambar maksimum 5MB. Perbualan yang membaca terlalu banyak dokumen secara visual boleh jadi terlalu besar;
+  mulakan "Arahan baharu" jika diminta.
 - AI boleh tersilap. Semak setiap dokumen sebelum ditandatangani atau diedarkan.
 
 ## Struktur kod
@@ -107,6 +121,8 @@ src/
   lib/staff.ts        Definisi 3 staf (skop kerja, contoh arahan)
   lib/docs/           Penjana Word, PDF, PowerPoint, Excel + kepala surat
   lib/extract.ts      Baca teks daripada dokumen rujukan
+  lib/visual.ts       Potong halaman PDF untuk bacaan visual
+  lib/convert.ts      Tukar format melalui LibreOffice
 public/logo-organisasi.png   Logo KOMASJA (lalai untuk kepala surat)
 ```
 

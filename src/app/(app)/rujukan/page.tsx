@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SCOPE_LABEL, type RefScope } from "@/lib/staff";
 
-type Ref = { id: string; staf: RefScope; nama: string; jenis: string; saiz: number; aksara: number; catatan: string; dicipta: number };
+type Ref = { id: string; staf: RefScope; nama: string; jenis: string; saiz: number; aksara: number; bermakna: number; halaman: number | null; catatan: string; dicipta: number };
 
 const SCOPES: RefScope[] = ["semua", "hr", "admin", "it"];
-const ICON: Record<string, string> = { docx: "📄", pdf: "📕", pptx: "📊", xlsx: "📗" };
+const ICON: Record<string, string> = { docx: "📄", doc: "📄", pdf: "📕", pptx: "📊", ppt: "📊", xlsx: "📗", xls: "📗", jpg: "🖼️", jpeg: "🖼️", png: "🖼️", webp: "🖼️" };
+const VISUAL = ["pdf", "jpg", "jpeg", "png", "webp", "gif"];
 
 export default function RujukanPage() {
   const [refs, setRefs] = useState<Ref[]>([]);
@@ -76,7 +77,7 @@ export default function RujukanPage() {
           <h1 className="text-2xl font-semibold text-brand">Dokumen Rujukan</h1>
           <p className="text-gray-600 mt-1 text-sm">
             Muat naik kertas kerja lama, templat surat, polisi atau contoh dokumen. Staf akan baca dan ikut struktur serta gaya
-            dokumen ini bila Master minta. Format: Word (.docx), PDF, PowerPoint (.pptx), Excel (.xlsx), teks.
+            dokumen ini bila Master minta. Format: Word, PDF (termasuk imbasan), PowerPoint, Excel, gambar (JPG/PNG), teks.
           </p>
         </header>
 
@@ -84,7 +85,7 @@ export default function RujukanPage() {
           <div className="grid gap-3 md:grid-cols-2">
             <label className="text-sm md:col-span-2">
               <span className="font-medium">Fail</span>
-              <input ref={fileRef} type="file" multiple accept=".docx,.pdf,.pptx,.xlsx,.txt,.md,.csv" className="mt-1 block w-full text-sm" />
+              <input ref={fileRef} type="file" multiple accept=".docx,.pdf,.pptx,.xlsx,.doc,.xls,.ppt,.odt,.ods,.odp,.rtf,.txt,.md,.csv,.jpg,.jpeg,.png,.webp" className="mt-1 block w-full text-sm" />
             </label>
             <label className="text-sm">
               <span className="font-medium">Untuk staf</span>
@@ -130,8 +131,14 @@ export default function RujukanPage() {
               <div className="flex-1 min-w-[200px]">
                 <p className="font-medium text-sm">{r.nama}</p>
                 <p className="text-xs text-gray-500">
-                  {new Date(r.dicipta).toLocaleDateString("ms-MY")} · {r.aksara.toLocaleString("ms-MY")} aksara
-                  {r.aksara < 100 && <span className="text-amber-600"> · ⚠️ tiada teks dapat dibaca</span>}
+                  {new Date(r.dicipta).toLocaleDateString("ms-MY")}
+                  {r.halaman ? ` · ${r.halaman} halaman` : ""} · {r.aksara.toLocaleString("ms-MY")} aksara
+                  {(VISUAL.includes(r.jenis) ? r.bermakna < 100 : r.bermakna < 20) &&
+                    (VISUAL.includes(r.jenis) ? (
+                      <span className="text-sky-700"> · 👁️ dibaca secara visual</span>
+                    ) : (
+                      <span className="text-amber-600"> · ⚠️ tiada teks dapat dibaca</span>
+                    ))}
                   {r.catatan && <> · {r.catatan}</>}
                 </p>
               </div>

@@ -1,8 +1,20 @@
 import mammoth from "mammoth";
 import JSZip from "jszip";
 import ExcelJS from "exceljs";
+import { convertFile, converterAvailable, LEGACY_TO_MODERN, NO_CONVERTER_MSG } from "./convert";
+import { IMAGE_MEDIA } from "./visual";
 
-export const SUPPORTED_EXT = ["docx", "pdf", "pptx", "xlsx", "txt", "md", "csv"] as const;
+const BASE_EXT = ["docx", "pdf", "pptx", "xlsx", "txt", "md", "csv"];
+const IMAGE_EXT = Object.keys(IMAGE_MEDIA);
+
+/** Jenis fail yang boleh dijadikan rujukan. Format lama (.doc/.xls/.ppt) perlukan LibreOffice. */
+export function supportedExt(): string[] {
+  return [...BASE_EXT, ...IMAGE_EXT, ...(converterAvailable() ? Object.keys(LEGACY_TO_MODERN) : [])];
+}
+
+export function isImageExt(ext: string): boolean {
+  return IMAGE_EXT.includes(ext.toLowerCase());
+}
 const MAX_CHARS = 400_000;
 
 function decodeEntities(s: string): string {
@@ -92,7 +104,14 @@ async function fromXlsx(buf: Buffer): Promise<string> {
 }
 
 export async function extractText(filename: string, buf: Buffer): Promise<string> {
-  const ext = filename.split(".").pop()?.toLowerCase() ?? "";
+  let ext = filename.split(".").pop()?.toLowerCase() ?? "";
+  if (isImageExt(ext)) return ""; // gambar dibaca secara visual oleh staf
+  if (LEGACY_TO_MODERN[ext]) {
+    if (!converterAvailable()) throw new Error(`Fail .${ext} perlukan LibreOffice. ${NO_CONVERTER_MSG}`);
+    const to = LEGACY_TO_MODERN[ext];
+    buf = await convertFile(buf, ext, to);
+    ext = to;
+  }
   let text: string;
   switch (ext) {
     case "docx":
@@ -113,10 +132,15 @@ export async function extractText(filename: string, buf: Buffer): Promise<string
       text = buf.toString("utf8");
       break;
     default:
-      throw new Error(`Jenis fail .${ext} tidak disokong. Guna: ${SUPPORTED_EXT.join(", ")}`);
+      throw new Error(`Jenis fail .${ext} tidak disokong. Guna: ${supportedExt().join(", ")}`);
   }
   if (text.length > MAX_CHARS) {
     text = text.slice(0, MAX_CHARS) + "\n\n[... dokumen terlalu panjang, selebihnya dipotong ...]";
   }
   return text;
+}
+
+/** Bilangan aksara sebenar (tanpa penanda halaman/slaid/helaian). Rendah = imbasan atau gambar. */
+export function meaningfulLength(teks: string): number {
+  return teks.replace(/--- (Halaman|Slaid|Helaian)[^\n]*---/g, "").replace(/\s+/g, "").length;
 }

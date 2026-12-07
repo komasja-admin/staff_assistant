@@ -11,7 +11,7 @@ export default function Pejabat() {
   const count = (sql: string, ...a: unknown[]) => (db().prepare(sql).get(...a) as { n: number }).n;
   const recent = db()
     .prepare("SELECT id, nama, format, staf, dicipta FROM output ORDER BY dicipta DESC LIMIT 8")
-    .all() as { id: string; nama: string; format: string; staf: "hr" | "admin" | "it"; dicipta: number }[];
+    .all() as { id: string; nama: string; format: string; staf: "hr" | "admin" | "it" | "tukar"; dicipta: number }[];
 
   return (
     <div className="h-full overflow-y-auto">
@@ -62,7 +62,7 @@ export default function Pejabat() {
                   <li key={f.id} className="py-2 flex items-center gap-3 text-sm">
                     <span>{ICON[f.format] ?? "📄"}</span>
                     <a href={`/api/fail/${f.id}`} className="flex-1 truncate hover:underline">{f.nama}</a>
-                    <span className="text-xs text-gray-400">{STAFF[f.staf]?.nama}</span>
+                    <span className="text-xs text-gray-400">{f.staf === "tukar" ? "Tukar Format" : STAFF[f.staf]?.nama}</span>
                   </li>
                 ))}
               </ul>

@@ -8,6 +8,7 @@ import StaffAvatar from "./StaffAvatar";
 
 const LINKS = [
   { href: "/rujukan", label: "Dokumen Rujukan", icon: "📚" },
+  { href: "/tukar", label: "Tukar Format", icon: "🔄" },
   { href: "/arkib", label: "Arkib Fail", icon: "🗂️" },
   { href: "/tetapan", label: "Tetapan", icon: "⚙️" },
 ];

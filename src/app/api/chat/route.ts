@@ -15,6 +15,9 @@ function friendlyError(e: unknown): string {
     if (/credit balance/i.test(e.message)) return "Baki kredit API Claude tidak mencukupi. Tambah kredit di platform.claude.com.";
     return `Permintaan ditolak oleh API: ${e.message}`;
   }
+  if (e instanceof Anthropic.APIError && e.status === 413) {
+    return "Perbualan ini terlalu besar (banyak dokumen dibaca secara visual). Mulakan 'Arahan baharu' dan lampirkan semula dokumen yang perlu.";
+  }
   if (e instanceof Anthropic.InternalServerError) return "Pelayan AI sedang sibuk. Cuba lagi sebentar.";
   if (e instanceof Anthropic.APIConnectionError) return "Tidak dapat menyambung ke pelayan AI. Semak sambungan internet.";
   if (e instanceof Anthropic.APIError) return `Ralat API (${e.status}): ${e.message}`;
