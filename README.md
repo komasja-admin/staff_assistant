@@ -85,15 +85,69 @@ Buka http://localhost:3000 dan log masuk. Pergi ke **Tetapan** dan isi alamat, t
 
 Untuk port lain: `PORT=8080 npm start`.
 
-### Jalan berterusan di server (pilihan)
+Jika dibuka melalui domain dengan HTTPS (contohnya di belakang Nginx), tetapkan `COOKIE_SECURE=true` dalam `.env`.
+
+## Pasang di cloud (VPS) dengan satu arahan
+
+Sesuai jika PC pejabat tidak sentiasa hidup. Skrip `scripts/pasang-server.sh` memasang semuanya pada VPS baharu.
+
+**Keperluan VPS:** Ubuntu 24.04 (atau 22.04 / Debian 12), RAM 2 GB atau lebih (1 GB boleh, skrip tambah swap), cakera 20 GB.
+
+**Pilih cara buka sistem:**
+
+| | Domain + HTTPS | Tailscale |
+|---|---|---|
+| Perlu domain | Ya (subdomain domain sedia ada pun boleh, cth `staf.komasja.com`) | Tidak |
+| Buka dari | Mana-mana pelayar | Hanya peranti yang dipasang Tailscale dan log masuk akaun kau |
+| Sebelum mula | Tambah rekod DNS **A**: subdomain → IP VPS | Daftar akaun percuma di https://tailscale.com |
+
+**Langkah:**
+
+1. SSH masuk ke VPS.
+2. Jalankan:
+   ```bash
+   git clone https://github.com/komasja-admin/staff_assistant.git && cd staff_assistant && sudo bash scripts/pasang-server.sh
+   ```
+3. Jawab soalan: cara buka (1 domain / 2 Tailscale), domain, nama pengguna dan kata laluan Master, kunci API Claude.
+   Kata laluan dan kunci tidak dipaparkan semasa ditaip.
+4. Tunggu 5 hingga 10 minit. Di hujung, skrip papar alamat untuk dibuka.
+
+Skrip ini:
+
+- Memasang Node.js 22, LibreOffice, fon, Python + pdf2docx, dan Caddy (HTTPS automatik, mod domain) atau Tailscale.
+- Menjana `.env` (hash kata laluan, `SESSION_SECRET` rawak, `COOKIE_SECURE`) dengan kebenaran `600`.
+- Menjalankan aplikasi sebagai pengguna sistem `stafai` melalui systemd. Ia hidup semula sendiri jika server reboot atau aplikasi ranap.
+- Firewall `ufw`: hanya SSH, dan 80/443 (mod domain) atau port 3000 melalui Tailscale sahaja.
+- Backup harian ke `/var/backups/staff-assistant` (14 hari terakhir disimpan).
+
+Lokasi: aplikasi di `/opt/staff-assistant`, data di `/var/lib/staff-assistant/data`, tetapan di `/opt/staff-assistant/.env`.
+
+Jika HTTPS tidak berfungsi dalam mod domain, semak rekod DNS dan pastikan port **80 dan 443** dibuka juga dalam firewall di panel
+penyedia VPS (sesetengah penyedia ada firewall sendiri, cth "Security Group").
+
+### Kemas kini ke versi terbaru
 
 ```bash
-npm install -g pm2
-pm2 start npm --name staff-assistant -- start
-pm2 save
+cd staff_assistant && sudo bash scripts/kemas-kini.sh
 ```
 
-Jika dibuka melalui domain dengan HTTPS (contohnya di belakang Nginx), tetapkan `COOKIE_SECURE=true` dalam `.env`.
+Data dibackup dahulu. Versi baru dibina di folder berasingan; jika build atau permulaan gagal, versi lama terus digunakan.
+
+### Arahan berguna di server
+
+```bash
+sudo systemctl status staff-assistant     # status
+sudo journalctl -u staff-assistant -f     # log
+sudo nano /opt/staff-assistant/.env       # ubah tetapan
+sudo systemctl restart staff-assistant    # mulakan semula selepas ubah tetapan
+```
+
+Tukar kata laluan atau kunci API: jalankan semula `sudo bash scripts/pasang-server.sh` dan jawab **n** apabila ditanya
+"Kekalkan kata laluan dan kunci API sedia ada?". Semua sesi log masuk akan tamat.
+
+Skrip boleh dijalankan tanpa soalan dengan pemboleh ubah, contohnya
+`sudo MOD=domain DOMAIN=staf.contoh.com MASTER_USER=master MASTER_PASS='...' API_KEY='sk-ant-...' bash scripts/pasang-server.sh`
+(senarai penuh di atas fail skrip).
 
 ## Data & backup
 
@@ -104,6 +158,19 @@ Semua data disimpan dalam folder `data/` (atau `DATA_DIR` jika ditetapkan):
 - `output/`: fail yang dijana
 
 Backup folder ini secara berkala. Folder ini tidak dimasukkan ke dalam Git.
+
+Di VPS (dipasang dengan skrip), backup harian automatik ada di `/var/backups/staff-assistant/staff-assistant-TARIKH.tar.gz`.
+Salin sekali-sekala ke PC sendiri, contohnya `scp root@IP-VPS:/var/backups/staff-assistant/*.tar.gz .`
+
+Pulihkan backup di VPS (gantikan TARIKH):
+
+```bash
+sudo systemctl stop staff-assistant
+sudo rm -f /var/lib/staff-assistant/data/staf-ai.db-wal /var/lib/staff-assistant/data/staf-ai.db-shm
+sudo tar -xzf /var/backups/staff-assistant/staff-assistant-TARIKH.tar.gz -C /var/lib/staff-assistant/data
+sudo chown -R stafai:stafai /var/lib/staff-assistant/data
+sudo systemctl start staff-assistant
+```
 
 ## Model AI & kos
 
@@ -155,6 +222,8 @@ src/
   lib/docs/exceledit.ts Edit fail Excel asal (isi sel, sisip/padam baris dengan kemas kini formula, julat, carta)
   lib/docs/pptedit.ts   Edit fail PowerPoint asal (teks bentuk, jadual, salin/padam/susun slaid, nota)
 scripts/pdf_tukar.py         Penukar PDF (Python)
+scripts/pasang-server.sh     Pemasangan automatik di VPS (systemd, Caddy/Tailscale, ufw, backup)
+scripts/kemas-kini.sh        Kemas kini di VPS (git pull, backup, build, tukar versi dengan selamat)
 public/logo-organisasi.png   Logo KOMASJA (lalai untuk kepala surat)
 ```
 
