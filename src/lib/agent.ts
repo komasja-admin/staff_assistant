@@ -12,7 +12,8 @@ import type {
 } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import fs from "fs";
 import path from "path";
-import { availableTargets, CONVERT_TARGETS, convertAny, convertFile, converterAvailable, NO_CONVERTER_MSG, type Target } from "./convert";
+import { availableTargets, CONVERT_TARGETS, convertAny, convertFile, converterAvailable, NO_CONVERTER_MSG, recalcXlsx, type Target } from "./convert";
+import { cachedFormulaValues, editExcel, EditExcelSchema, excelStructure, hasUncachedFormulas } from "./docs/exceledit";
 import { db, newId } from "./db";
 import { meaningfulLength } from "./extract";
 import { generateDocument, generatePresentation, generateSpreadsheet, saveOutput, type OutputFile } from "./docs/generate";
@@ -202,6 +203,78 @@ const TOOLS: BetaTool[] = [
     },
   },
   {
+    name: "struktur_excel",
+    description:
+      "Lihat isi fail Excel (.xlsx/.xls/.ods/.csv) sel demi sel: nilai, formula dan hasil kiraannya, sel bergabung, jadual Excel, " +
+      "serta baris kosong yang sudah berformat (sedia diisi). Wajib dipanggil sebelum edit_excel. " +
+      "'id' boleh ID rujukan atau ID fail hasil. Untuk fail besar, guna helaian dan mula_baris.",
+    input_schema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        helaian: { type: "string", description: "Nama helaian (lalai: semua)" },
+        mula_baris: { type: "integer", description: "Mula paparan dari baris ini" },
+      },
+      required: ["id"],
+    },
+  },
+  {
+    name: "edit_excel",
+    description:
+      "Edit fail Excel ASAL secara terus dan simpan sebagai fail baharu. Warna, sempadan, format nombor/RM/tarikh, lebar lajur, sel bergabung, " +
+      "formula, format bersyarat, carta dan helaian lain kekal. Sesuai untuk isi templat (rekod cuti, bajet, inventori, borang tuntutan) dan kemas kini data. " +
+      "Operasi dijalankan MENGIKUT URUTAN; nombor baris dalam setiap operasi merujuk keadaan selepas operasi sebelumnya. " +
+      "Jenis operasi: " +
+      "isi_sel {helaian, sel: 'B5', nilai}; " +
+      "isi_julat {helaian, mula: 'A5', nilai: [[baris1...], [baris2...]]} isi blok sel; " +
+      "kosongkan {helaian, julat: 'A5:F20'} buang nilai, format kekal; " +
+      "sisip_baris {helaian, sebelum_baris, nilai: [[...]] atau bilangan, lajur_mula (lalai 'A'), gaya_dari_baris (lalai baris di atas)} " +
+      "baris baharu ikut format baris di atasnya; SUM/julat, format bersyarat, carta dan jadual Excel yang berakhir tepat di atas dipanjangkan automatik; " +
+      "padam_baris {helaian, dari, hingga}; " +
+      "ganti_teks {cari, ganti} dalam semua sel teks dan kepala/kaki halaman. " +
+      "Nilai: nombor sebagai nombor (bukan '2,500.00'), formula bermula '=' (cth '=C8*D8'), tarikh 'YYYY-MM-DD' (jadi tarikh sebenar jika sel berformat tarikh), " +
+      "null untuk kosongkan. Formula dalam baris baharu TIDAK disalin automatik: tulis formula sendiri dengan nombor baris yang betul. " +
+      "Helaian lalai ialah helaian pertama.",
+    eager_input_streaming: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "ID fail Excel (rujukan atau fail hasil)" },
+        nama_fail: { type: "string", description: "Nama fail hasil tanpa sambungan" },
+        juga_pdf: { type: "boolean", description: "true untuk turut hasilkan PDF" },
+        operasi: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              jenis: { type: "string", enum: ["isi_sel", "isi_julat", "kosongkan", "sisip_baris", "padam_baris", "ganti_teks"] },
+              helaian: { type: "string" },
+              sel: { type: "string" },
+              mula: { type: "string" },
+              julat: { type: "string" },
+              nilai: {
+                anyOf: [
+                  { type: ["string", "number", "boolean", "null"] },
+                  { type: "array", items: { type: "array", items: { type: ["string", "number", "boolean", "null"] } } },
+                ],
+              },
+              sebelum_baris: { type: "integer" },
+              bilangan: { type: "integer" },
+              lajur_mula: { type: "string" },
+              gaya_dari_baris: { type: "integer" },
+              dari: { type: "integer" },
+              hingga: { type: "integer" },
+              cari: { type: "string" },
+              ganti: { type: "string" },
+            },
+            required: ["jenis"],
+          },
+        },
+      },
+      required: ["id", "nama_fail", "operasi"],
+    },
+  },
+  {
     name: "jana_dokumen",
     description:
       "Hasilkan dokumen Word (.docx) dan/atau PDF yang siap untuk dimuat turun: memo, surat, kertas kerja, minit mesyuarat, laporan, SOP, notis. " +
@@ -340,11 +413,11 @@ Cara bekerja:
 4. Untuk menghasilkan fail baharu, guna jana_dokumen (Word/PDF), jana_powerpoint atau jana_excel. Format lalai ialah Word, kecuali Master minta format lain atau jenis kerja lebih sesuai (bajet/senarai = Excel, pembentangan = PowerPoint).
 5. Dalam dokumen: pastikan nombor bahagian, jumlah kira-kira dan tarikh konsisten. Kira semula jumlah wang sebelum menulisnya.
 6. Selepas fail dijana, beri ringkasan pendek (2-5 baris): apa yang disediakan dan perkara yang Master perlu semak atau isi. Jangan ulang seluruh kandungan dokumen dalam chat.
-7. Jika Master minta pindaan, hasilkan versi baharu (tambah _v2, _v3 pada nama fail). Untuk pindaan kecil pada fail Word, edit_word fail sebelumnya lebih cepat dan selamat daripada menjana semula.
+7. Jika Master minta pindaan, hasilkan versi baharu (tambah _v2, _v3 pada nama fail). Untuk pindaan kecil pada fail Word atau Excel, edit_word/edit_excel fail sebelumnya lebih cepat dan selamat daripada menjana semula.
 8. Format tarikh Malaysia, cth "7 Disember 2026". Mata wang: RM.
 9. Tukar format: guna tukar_format (automatik, tepat, tiada kos AI):
    - Word/Excel/PowerPoint ke PDF, dan .doc/.xls/.ppt ke format baharu.
-   - PDF ke Word, Excel atau PowerPoint (PDF yang ada teks). Selepas tukar PDF ke Word, kamu boleh terus edit fail hasil itu dengan struktur_word dan edit_word.
+   - PDF ke Word, Excel atau PowerPoint (PDF yang ada teks). Selepas tukar PDF ke Word atau Excel, kamu boleh terus edit fail hasil itu (struktur_word/edit_word atau struktur_excel/edit_excel).
    - Jika tukar_format gagal kerana PDF imbasan, atau Master mahu hasil yang disusun semula (cth gabung jadual, buang bahagian tidak perlu), baca PDF dengan baca_rujukan (paparan 'visual') dan bina dengan alat jana_. Salin nombor dan nama dengan tepat dan minta Master semak angka penting.
 10. Edit fail Word asal: apabila Master beri fail Word (templat, borang, kertas kerja atau surat lama) dan minta isi, kemas kini atau pinda, guna struktur_word kemudian edit_word supaya kepala surat, logo, font, gaya dan jadual ASAL kekal. Guna jana_dokumen hanya apabila Master mahu dokumen baharu, atau tiada fail Word asal.
    - Kemas kini semua butiran lama (tarikh, tahun, nama, tempat, kos, jumlah) yang berkaitan dengan projek baharu. Kira semula jumlah dalam jadual.
@@ -352,6 +425,10 @@ Cara bekerja:
    - Untuk item senarai baharu, guna tambah_perenggan dengan gaya_dari item senarai sedia ada supaya penomboran bersambung.
    - Untuk pindaan pada fail yang sudah dijana atau diedit, edit_word fail hasil itu terus (guna ID fail hasil) dan panggil struktur_word sekali lagi dahulu kerana nombor perenggan berubah selepas setiap edit.
    - Semak 'amaran' dalam keputusan edit_word dan betulkan operasi yang gagal.
+11. Edit fail Excel asal: apabila Master beri fail Excel (templat rekod cuti, bajet, inventori, borang tuntutan) dan minta isi atau kemas kini, guna struktur_excel kemudian edit_excel supaya format dan formula asal kekal. Guna jana_excel hanya untuk hamparan baharu.
+   - Isi baris kosong bergaya yang sedia ada dahulu. Jika tidak cukup, sisip_baris sebelum baris JUMLAH (atau selepas baris data terakhir) supaya jumlah dipanjangkan automatik.
+   - Tulis formula sendiri untuk baris baharu jika baris lain dalam lajur itu ada formula (cth '=C9*D9').
+   - Selepas edit, panggil struktur_excel pada fail hasil untuk semak jumlah yang dikira semula sebelum melaporkan kepada Master.
 
 Maklumat organisasi:
 ${org || "(belum ditetapkan dalam Tetapan)"}
@@ -432,6 +509,19 @@ async function asDocx(src: SourceFile): Promise<Buffer | string> {
   }
   if (src.jenis === "pdf") return "Ini fail PDF. Tukar ke Word dahulu dengan tukar_format (ke='docx'), kemudian guna ID fail hasil itu.";
   return `Fail .${src.jenis} bukan dokumen Word.`;
+}
+
+const SHEET_CONVERTIBLE = ["xls", "ods", "csv"];
+
+/** Dapatkan .xlsx bagi fail sumber; format lama/CSV ditukar dahulu melalui LibreOffice. */
+async function asXlsx(src: SourceFile): Promise<Buffer | string> {
+  if (src.jenis === "xlsx") return src.buf;
+  if (SHEET_CONVERTIBLE.includes(src.jenis)) {
+    if (!converterAvailable()) return `Fail .${src.jenis} perlu ditukar ke .xlsx dahulu tetapi LibreOffice tiada. ${NO_CONVERTER_MSG}`;
+    return convertFile(src.buf, src.jenis, "xlsx");
+  }
+  if (src.jenis === "pdf") return "Ini fail PDF. Tukar ke Excel dahulu dengan tukar_format (ke='xlsx'), kemudian guna ID fail hasil itu.";
+  return `Fail .${src.jenis} bukan fail Excel.`;
 }
 
 function readReferenceText(row: RefRow, start = 0): string {
@@ -542,7 +632,7 @@ async function runTool(
             ? ke === "docx"
               ? " Fail Word ini boleh diedit terus dengan struktur_word/edit_word menggunakan ID fail ini."
               : ke === "xlsx"
-                ? " Jadual disalin daripada teks PDF; nombor bertanda koma ditukar kepada nilai nombor."
+                ? " Jadual disalin daripada teks PDF; nombor bertanda koma ditukar kepada nilai nombor. Fail ini boleh diedit terus dengan struktur_excel/edit_excel."
                 : " Setiap halaman PDF jadi satu slaid."
             : "";
         return { type: "tool_result", tool_use_id: tool.id, content: JSON.stringify({ berjaya: true, fail: [f], nota: nota.trim() || undefined }) };
@@ -583,6 +673,54 @@ async function runTool(
             laporan: r.laporan,
             amaran: r.amaran.length ? r.amaran : undefined,
             nota: "Nombor perenggan dalam fail baharu sudah berubah. Panggil struktur_word dengan ID fail baharu sebelum edit seterusnya.",
+          }),
+        };
+      }
+      case "struktur_excel": {
+        const input = tool.input as { id?: unknown; helaian?: unknown; mula_baris?: unknown };
+        if (typeof input.id !== "string") return err("Parameter 'id' diperlukan.");
+        const src = getSourceFile(staff, input.id);
+        if (!src) return err(`Fail dengan ID "${input.id}" tidak dijumpai.`);
+        emit({ type: "alat", label: `Meneliti struktur: ${src.nama}` });
+        const xlsx = await asXlsx(src);
+        if (typeof xlsx === "string") return err(xlsx);
+        // Formula tanpa nilai tersimpan (cth selepas edit_excel): kira melalui LibreOffice untuk paparan.
+        let computed;
+        if (converterAvailable() && (await hasUncachedFormulas(xlsx))) {
+          computed = await cachedFormulaValues(await recalcXlsx(xlsx)).catch(() => undefined);
+        }
+        const text = await excelStructure(xlsx, src.nama, {
+          helaian: typeof input.helaian === "string" && input.helaian ? input.helaian : undefined,
+          mula_baris: typeof input.mula_baris === "number" ? Math.floor(input.mula_baris) : undefined,
+          computed,
+        });
+        return { type: "tool_result", tool_use_id: tool.id, content: text };
+      }
+      case "edit_excel": {
+        const p = parseInput(EditExcelSchema, tool.input);
+        if (!p.ok) return err(`Input tidak sah: ${p.error}. Betulkan dan cuba lagi.`);
+        const src = getSourceFile(staff, p.data.id);
+        if (!src) return err(`Fail dengan ID "${p.data.id}" tidak dijumpai.`);
+        emit({ type: "alat", label: `Mengedit: ${src.nama}` });
+        const xlsx = await asXlsx(src);
+        if (typeof xlsx === "string") return err(xlsx);
+        const r = await editExcel(xlsx, p.data.operasi);
+        if (!r.laporan.length) return err(`Tiada perubahan dibuat; fail tidak disimpan.\n${r.amaran.join("\n")}`);
+        const files = [saveOutput(r.buf, p.data.nama_fail, "xlsx", staff, conversationId)];
+        if (p.data.juga_pdf) {
+          if (converterAvailable()) files.push(saveOutput(await convertFile(r.buf, "xlsx", "pdf"), p.data.nama_fail, "pdf", staff, conversationId));
+          else r.amaran.push("PDF tidak dihasilkan kerana LibreOffice tiada pada server.");
+        }
+        for (const f of files) emit({ type: "fail", fail: f });
+        return {
+          type: "tool_result",
+          tool_use_id: tool.id,
+          content: JSON.stringify({
+            berjaya: true,
+            fail: files,
+            laporan: r.laporan,
+            amaran: r.amaran.length ? r.amaran : undefined,
+            nota: "Formula akan dikira semula bila fail dibuka. Panggil struktur_excel dengan ID fail baharu untuk semak jumlah.",
           }),
         };
       }

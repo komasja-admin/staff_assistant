@@ -101,11 +101,16 @@ function run(bin: string, args: string[], timeoutMs: number): Promise<void> {
   });
 }
 
-export async function convertFile(buf: Buffer, fromExt: string, to: Target): Promise<Buffer> {
+/** Buka dan simpan semula .xlsx melalui LibreOffice supaya semua formula ada nilai terkira (untuk paparan sahaja). */
+export function recalcXlsx(buf: Buffer): Promise<Buffer> {
+  return convertFile(buf, "xlsx", "xlsx", true);
+}
+
+export async function convertFile(buf: Buffer, fromExt: string, to: Target, anyPair = false): Promise<Buffer> {
   const bin = sofficePath();
   if (!bin) throw new Error(NO_CONVERTER_MSG);
   const ext = fromExt.toLowerCase();
-  if (!CONVERT_TARGETS[ext]?.includes(to) && LEGACY_TO_MODERN[ext] !== to) {
+  if (!anyPair && !CONVERT_TARGETS[ext]?.includes(to) && LEGACY_TO_MODERN[ext] !== to) {
     throw new Error(`Tidak boleh tukar .${ext} ke .${to}.`);
   }
 

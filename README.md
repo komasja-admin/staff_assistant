@@ -9,7 +9,7 @@ Sistem pejabat yang menyediakan 3 staf AI untuk Master (pegawai HR, Admin & IT) 
 | **Staf IT** | Laporan insiden, SOP IT, permohonan perolehan, inventori aset ICT (Excel) |
 
 Master beri arahan melalui chat. Staf hasilkan fail **Word, PDF, PowerPoint atau Excel** yang siap dimuat turun.
-Dokumen baharu ada kepala surat dengan logo KOMASJA. Staf juga boleh **edit fail Word asal** Master terus, dengan format asal kekal.
+Dokumen baharu ada kepala surat dengan logo KOMASJA. Staf juga boleh **edit fail Word dan Excel asal** Master terus, dengan format asal kekal.
 
 ## Ciri utama
 
@@ -20,6 +20,10 @@ Dokumen baharu ada kepala surat dengan logo KOMASJA. Staf juga boleh **edit fail
   Staf ubah teks, perenggan dan baris jadual terus dalam fail itu, jadi kepala surat, logo, font, gaya, penomboran dan jadual asal
   kekal. Hasilnya disimpan sebagai fail baharu; fail asal tidak diusik. Pindaan seterusnya ("tukar tarikh", "tambah satu baris kos")
   dibuat pada fail hasil yang sama.
+- **Edit fail Excel asal**: lampirkan templat Excel (rekod cuti, bajet, inventori, borang tuntutan; .xlsx/.xls/.csv) dan minta staf isi
+  atau kemas kini. Warna, sempadan, format RM/tarikh, sel bergabung, formula, format bersyarat, carta dan helaian lain kekal.
+  Bila staf tambah baris sebelum baris JUMLAH, formula SUM, carta, format bersyarat dan Jadual Excel dipanjangkan automatik
+  (seperti Insert Row dalam Excel), dan formula di helaian lain dikemas kini. Formula dikira semula bila fail dibuka.
 - **Staf "nampak" dokumen**: PDF imbasan, gambar (JPG/PNG), jadual, borang dan susun atur dibaca secara visual,
   sama seperti manusia melihat halaman. Sesuai untuk "tukar jadual dalam PDF ni ke Excel" atau "taip semula surat imbasan ni".
 - **Tukar Format (tanpa AI, percuma)**: boleh guna di halaman **Tukar Format** atau minta staf dalam chat.
@@ -117,7 +121,9 @@ API cuba semula secara automatik dengan model lain.
 
 ## Had yang perlu tahu
 
-- Edit fail asal hanya untuk **Word**. Untuk Excel dan PowerPoint, staf menjana fail baharu yang ikut struktur fail asal.
+- Edit fail asal untuk **Word dan Excel**. Untuk PowerPoint, staf menjana fail baharu yang ikut struktur fail asal.
+- Edit Excel mengubah nilai, formula dan baris. Staf tidak menambah lajur, helaian atau carta baharu, dan tidak mengubah Pivot Table.
+  Fail .xlsm (bermakro) tidak disokong.
 - Edit Word mengubah teks, perenggan dan jadual. Gambar dan logo sedia ada dikekalkan, tetapi staf tidak menambah gambar baharu,
   tidak mengubah kotak teks (text box) atau carta, dan tidak menggunakan "Track Changes".
 - PDF ke Word/Excel/PowerPoint mengekalkan susun atur sedekat mungkin, tetapi tidak sentiasa 100% sama (terutamanya reka bentuk
@@ -141,6 +147,7 @@ src/
   lib/convert.ts      Tukar format (LibreOffice, dan PDF melalui lib/pdftools.ts)
   lib/pdftools.ts     PDF ke Word / Excel melalui scripts/pdf_tukar.py (pdf2docx, PyMuPDF)
   lib/docs/wordedit.ts  Edit fail Word asal (struktur perenggan/jadual, ganti teks, tambah/padam baris)
+  lib/docs/exceledit.ts Edit fail Excel asal (isi sel, sisip/padam baris dengan kemas kini formula, julat, carta)
 scripts/pdf_tukar.py         Penukar PDF (Python)
 public/logo-organisasi.png   Logo KOMASJA (lalai untuk kepala surat)
 ```

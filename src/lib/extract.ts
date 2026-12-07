@@ -1,8 +1,8 @@
 import mammoth from "mammoth";
 import JSZip from "jszip";
-import ExcelJS from "exceljs";
 import { convertFile, converterAvailable, LEGACY_TO_MODERN, NO_CONVERTER_MSG } from "./convert";
 import { IMAGE_MEDIA } from "./visual";
+import { excelPlainText } from "./docs/exceledit";
 
 const BASE_EXT = ["docx", "pdf", "pptx", "xlsx", "txt", "md", "csv"];
 const IMAGE_EXT = Object.keys(IMAGE_MEDIA);
@@ -78,31 +78,6 @@ async function fromPptx(buf: Buffer): Promise<string> {
   return out.join("\n\n");
 }
 
-async function fromXlsx(buf: Buffer): Promise<string> {
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(buf as unknown as ArrayBuffer);
-  const out: string[] = [];
-  wb.eachSheet((ws) => {
-    const rows: string[] = [];
-    ws.eachRow({ includeEmpty: false }, (row) => {
-      const vals = (row.values as unknown[]).slice(1).map((v) => {
-        if (v == null) return "";
-        if (typeof v === "object") {
-          const o = v as { result?: unknown; text?: unknown; richText?: { text: string }[] };
-          if (o.richText) return o.richText.map((r) => r.text).join("");
-          if (o.result !== undefined) return String(o.result);
-          if (o.text !== undefined) return String(o.text);
-          if (v instanceof Date) return v.toISOString().slice(0, 10);
-        }
-        return String(v);
-      });
-      rows.push(vals.join("\t"));
-    });
-    out.push(`--- Helaian: ${ws.name} ---\n${rows.join("\n")}`);
-  });
-  return out.join("\n\n");
-}
-
 export async function extractText(filename: string, buf: Buffer): Promise<string> {
   let ext = filename.split(".").pop()?.toLowerCase() ?? "";
   if (isImageExt(ext)) return ""; // gambar dibaca secara visual oleh staf
@@ -124,7 +99,7 @@ export async function extractText(filename: string, buf: Buffer): Promise<string
       text = await fromPptx(buf);
       break;
     case "xlsx":
-      text = await fromXlsx(buf);
+      text = await excelPlainText(buf);
       break;
     case "txt":
     case "md":
