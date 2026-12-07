@@ -9,17 +9,25 @@ Sistem pejabat yang menyediakan 3 staf AI untuk Master (pegawai HR, Admin & IT) 
 | **Staf IT** | Laporan insiden, SOP IT, permohonan perolehan, inventori aset ICT (Excel) |
 
 Master beri arahan melalui chat. Staf hasilkan fail **Word, PDF, PowerPoint atau Excel** yang siap dimuat turun.
-Semua fail ada kepala surat dengan logo KOMASJA.
+Dokumen baharu ada kepala surat dengan logo KOMASJA. Staf juga boleh **edit fail Word asal** Master terus, dengan format asal kekal.
 
 ## Ciri utama
 
 - **Log masuk Master**: satu akaun, kata laluan disimpan sebagai hash, sesi tamat selepas 12 jam, sekatan selepas 5 kali salah.
 - **Chat dengan setiap staf**: sejarah perbualan disimpan. Boleh minta pindaan ("tukar tarikh", "tambah bajet"), dan staf akan jana versi baharu.
 - **Dokumen rujukan**: muat naik kertas kerja lama atau templat (.docx, .pdf, .pptx, .xlsx). Staf baca dan ikut struktur serta gaya bahasa dokumen itu, kemudian kemas kini kandungan mengikut projek semasa. Rujukan boleh diberikan kepada staf tertentu atau semua staf. Boleh juga dilampirkan terus dalam chat (📎).
+- **Edit fail Word asal**: lampirkan templat, borang atau kertas kerja lama (.docx/.doc) dan minta staf isi atau kemas kini.
+  Staf ubah teks, perenggan dan baris jadual terus dalam fail itu, jadi kepala surat, logo, font, gaya, penomboran dan jadual asal
+  kekal. Hasilnya disimpan sebagai fail baharu; fail asal tidak diusik. Pindaan seterusnya ("tukar tarikh", "tambah satu baris kos")
+  dibuat pada fail hasil yang sama.
 - **Staf "nampak" dokumen**: PDF imbasan, gambar (JPG/PNG), jadual, borang dan susun atur dibaca secara visual,
   sama seperti manusia melihat halaman. Sesuai untuk "tukar jadual dalam PDF ni ke Excel" atau "taip semula surat imbasan ni".
-- **Tukar Format (tanpa AI, percuma)**: Word, Excel atau PowerPoint ke PDF, dan format lama (.doc, .xls, .ppt) ke .docx, .xlsx, .pptx.
-  Hasilnya sama 100% seperti fail asal. Boleh guna di halaman **Tukar Format** atau minta staf dalam chat.
+- **Tukar Format (tanpa AI, percuma)**: boleh guna di halaman **Tukar Format** atau minta staf dalam chat.
+  - Word, Excel atau PowerPoint ke PDF, dan format lama (.doc, .xls, .ppt) ke .docx, .xlsx, .pptx: hasil sama 100% seperti fail asal.
+  - **PDF ke Word**: teks, jadual dan susun atur dikekalkan sedekat mungkin, dan boleh diedit. Staf boleh terus edit fail Word hasil itu.
+  - **PDF ke Excel**: setiap jadual dalam PDF jadi satu helaian; nombor seperti "2,500.00" jadi nilai nombor yang boleh dikira.
+  - **PDF ke PowerPoint**: setiap halaman jadi satu slaid.
+  - PDF imbasan (gambar sahaja) tidak boleh ditukar terus. Minta staf dalam chat: dia baca secara visual dan bina semula.
 - **Arkib fail**: semua fail yang pernah dijana, boleh dicari dan dimuat turun semula.
 - **Tetapan**: alamat, telefon dan e-mel untuk kepala surat, serta **arahan tetap** untuk setiap staf (cth format nombor rujukan, nama penandatangan).
 
@@ -32,6 +40,13 @@ Semua fail ada kepala surat dengan logo KOMASJA.
   - Windows / Mac: pasang seperti aplikasi biasa. Sistem akan cari lokasinya secara automatik.
   - Ubuntu / Debian: `sudo apt install -y libreoffice-core libreoffice-writer libreoffice-calc libreoffice-impress`
   - Jika dipasang di lokasi lain, tetapkan `SOFFICE_PATH` dalam `.env`.
+- **Python 3.9+ dan pdf2docx** (percuma) untuk PDF ke Word dan PDF ke Excel. Tanpanya, dua fungsi ini dimatikan
+  (staf masih boleh bina semula PDF dalam chat).
+  - Windows: pasang Python dari https://www.python.org (tandakan "Add python.exe to PATH"), kemudian dalam Command Prompt: `pip install pdf2docx`
+  - Mac / Ubuntu: `pip3 install pdf2docx` (di Ubuntu baharu mungkin perlu `pip3 install --break-system-packages pdf2docx` atau guna venv)
+  - Sistem cari `python3`, `python` atau `py` secara automatik. Jika guna venv atau lokasi lain, tetapkan `PYTHON_PATH` dalam `.env`
+    (cth `PYTHON_PATH=/opt/venv/bin/python`).
+  - Semak: `python3 scripts/pdf_tukar.py semak` patut papar `ok`.
 
 ## Pasang & jalankan
 
@@ -102,10 +117,11 @@ API cuba semula secara automatik dengan model lain.
 
 ## Had yang perlu tahu
 
-- Staf menghasilkan **fail baharu** dengan format KOMASJA (kepala surat, Arial, jadual). Fail Word asal tidak diubah terus,
-  tetapi struktur, tajuk dan gaya bahasanya diikut.
-- PDF ke Word/Excel/PowerPoint ialah **bina semula** oleh staf AI (isi dan jadual disalin, susun atur asal tidak sama 100%).
-  Semak nombor penting. Tukar Format tepat hanya untuk Word/Excel/PowerPoint ke PDF dan format lama ke format baharu.
+- Edit fail asal hanya untuk **Word**. Untuk Excel dan PowerPoint, staf menjana fail baharu yang ikut struktur fail asal.
+- Edit Word mengubah teks, perenggan dan jadual. Gambar dan logo sedia ada dikekalkan, tetapi staf tidak menambah gambar baharu,
+  tidak mengubah kotak teks (text box) atau carta, dan tidak menggunakan "Track Changes".
+- PDF ke Word/Excel/PowerPoint mengekalkan susun atur sedekat mungkin, tetapi tidak sentiasa 100% sama (terutamanya reka bentuk
+  yang rumit). Dalam Word hasil daripada PDF, setiap baris teks kadangkala jadi perenggan sendiri. Semak nombor penting.
 - Gambar maksimum 5MB. Perbualan yang membaca terlalu banyak dokumen secara visual boleh jadi terlalu besar;
   mulakan "Arahan baharu" jika diminta.
 - AI boleh tersilap. Semak setiap dokumen sebelum ditandatangani atau diedarkan.
@@ -114,15 +130,18 @@ API cuba semula secara automatik dengan model lain.
 
 ```
 src/
-  app/(app)/          Halaman selepas log masuk (Pejabat, chat staf, Rujukan, Arkib, Tetapan)
-  app/api/            API: login, chat (strim), perbualan, rujukan, fail, tetapan
+  app/(app)/          Halaman selepas log masuk (Pejabat, chat staf, Rujukan, Tukar Format, Arkib, Tetapan)
+  app/api/            API: login, chat (strim), perbualan, rujukan, fail, tetapan, tukar
   components/         Sidebar, Chat
   lib/agent.ts        Gelung AI: arahan sistem staf, alat (tools), strim
   lib/staff.ts        Definisi 3 staf (skop kerja, contoh arahan)
   lib/docs/           Penjana Word, PDF, PowerPoint, Excel + kepala surat
   lib/extract.ts      Baca teks daripada dokumen rujukan
   lib/visual.ts       Potong halaman PDF untuk bacaan visual
-  lib/convert.ts      Tukar format melalui LibreOffice
+  lib/convert.ts      Tukar format (LibreOffice, dan PDF melalui lib/pdftools.ts)
+  lib/pdftools.ts     PDF ke Word / Excel melalui scripts/pdf_tukar.py (pdf2docx, PyMuPDF)
+  lib/docs/wordedit.ts  Edit fail Word asal (struktur perenggan/jadual, ganti teks, tambah/padam baris)
+scripts/pdf_tukar.py         Penukar PDF (Python)
 public/logo-organisasi.png   Logo KOMASJA (lalai untuk kepala surat)
 ```
 

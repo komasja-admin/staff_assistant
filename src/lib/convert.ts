@@ -3,10 +3,12 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { pathToFileURL } from "url";
+import { NO_PDF_TOOL_MSG, pdfToDocx, pdfToolPython, pdfToXlsx } from "./pdftools";
 
 /**
- * Tukar format fail tanpa AI menggunakan LibreOffice (mod tanpa paparan).
- * Hasilnya sama seperti fail asal (susun atur, font, gambar dikekalkan).
+ * Tukar format fail tanpa AI.
+ * - LibreOffice (mod tanpa paparan): Word/Excel/PowerPoint ke PDF, format lama ke baharu, PDF ke PowerPoint.
+ * - Python pdf2docx / PyMuPDF (lihat pdftools.ts): PDF ke Word dan PDF ke Excel.
  */
 
 export type Target = "pdf" | "docx" | "xlsx" | "pptx";
@@ -25,7 +27,13 @@ export const CONVERT_TARGETS: Record<string, Target[]> = {
   pptx: ["pdf"],
   ppt: ["pdf", "pptx"],
   odp: ["pdf", "pptx"],
+  pdf: ["docx", "xlsx", "pptx"],
 };
+
+/** Penukaran yang dibuat oleh Python (pdftools.ts); selebihnya oleh LibreOffice. */
+function usesPython(ext: string, to: Target): boolean {
+  return ext === "pdf" && (to === "docx" || to === "xlsx");
+}
 
 /** Format lama yang ditukar ke format moden sebelum teksnya dibaca. */
 export const LEGACY_TO_MODERN: Record<string, Target> = {
@@ -114,6 +122,7 @@ export async function convertFile(buf: Buffer, fromExt: string, to: Target): Pro
         `-env:UserInstallation=${pathToFileURL(path.join(dir, "profil")).href}`,
       ];
       if (ext === "csv") args.push("--infilter=CSV:44,34,76"); // koma, petikan berganda, UTF-8
+      if (ext === "pdf") args.push("--infilter=impress_pdf_import"); // setiap halaman jadi satu slaid
       args.push("--convert-to", FILTER[to], "--outdir", outDir, input);
       await run(bin, args, 180_000);
       const out = path.join(outDir, `dokumen.${to}`);
@@ -125,4 +134,27 @@ export async function convertFile(buf: Buffer, fromExt: string, to: Target): Pro
   });
   queue = job.catch(() => undefined);
   return job;
+}
+
+/** Sasaran yang boleh digunakan sekarang bagi setiap jenis fail (mengikut penukar yang dipasang). */
+export async function availableTargets(): Promise<Record<string, Target[]>> {
+  const lo = converterAvailable();
+  const py = (await pdfToolPython()) !== null;
+  const out: Record<string, Target[]> = {};
+  for (const [ext, targets] of Object.entries(CONVERT_TARGETS)) {
+    const ok = targets.filter((t) => (usesPython(ext, t) ? py : lo));
+    if (ok.length) out[ext] = ok;
+  }
+  return out;
+}
+
+/** Tukar mana-mana pasangan dalam CONVERT_TARGETS menggunakan penukar yang betul. */
+export async function convertAny(buf: Buffer, fromExt: string, to: Target): Promise<Buffer> {
+  const ext = fromExt.toLowerCase();
+  if (!CONVERT_TARGETS[ext]?.includes(to)) throw new Error(`Tidak boleh tukar .${ext} ke .${to}.`);
+  if (usesPython(ext, to)) {
+    if (!(await pdfToolPython())) throw new Error(NO_PDF_TOOL_MSG);
+    return to === "docx" ? pdfToDocx(buf) : pdfToXlsx(buf);
+  }
+  return convertFile(buf, ext, to);
 }

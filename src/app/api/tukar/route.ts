@@ -1,6 +1,7 @@
 import { requireApiAuth } from "@/lib/auth";
-import { CONVERT_TARGETS, convertFile, converterAvailable, NO_CONVERTER_MSG, type Target } from "@/lib/convert";
+import { availableTargets, CONVERT_TARGETS, convertAny, converterAvailable, NO_CONVERTER_MSG, type Target } from "@/lib/convert";
 import { saveOutput, type OutputFile } from "@/lib/docs/generate";
+import { NO_PDF_TOOL_MSG, pdfToolPython } from "@/lib/pdftools";
 
 export const runtime = "nodejs";
 const MAX_BYTES = 50 * 1024 * 1024;
@@ -8,13 +9,16 @@ const MAX_BYTES = 50 * 1024 * 1024;
 export async function GET() {
   const unauth = await requireApiAuth();
   if (unauth) return unauth;
-  return Response.json({ tersedia: converterAvailable(), sasaran: CONVERT_TARGETS });
+  return Response.json({
+    sasaran: await availableTargets(),
+    libreoffice: converterAvailable(),
+    penukarPdf: (await pdfToolPython()) !== null,
+  });
 }
 
 export async function POST(req: Request) {
   const unauth = await requireApiAuth();
   if (unauth) return unauth;
-  if (!converterAvailable()) return Response.json({ ralat: NO_CONVERTER_MSG }, { status: 503 });
 
   const form = await req.formData();
   const ke = String(form.get("ke") ?? "") as Target;
@@ -22,21 +26,22 @@ export async function POST(req: Request) {
   const files = form.getAll("fail").filter((f): f is File => f instanceof File);
   if (!files.length) return Response.json({ ralat: "Tiada fail dipilih." }, { status: 400 });
 
+  const available = await availableTargets();
   const done: OutputFile[] = [];
   const errors: string[] = [];
   for (const file of files) {
     const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
-    const allowed = CONVERT_TARGETS[ext];
-    if (!allowed) {
-      errors.push(
-        ext === "pdf"
-          ? `${file.name}: PDF tidak boleh ditukar terus. Lampirkan PDF dalam chat staf dan minta dia bina semula dalam Word/Excel/PowerPoint.`
-          : `${file.name}: jenis fail .${ext} tidak disokong.`,
-      );
+    const possible = CONVERT_TARGETS[ext];
+    if (!possible) {
+      errors.push(`${file.name}: jenis fail .${ext} tidak disokong.`);
       continue;
     }
-    if (!allowed.includes(ke)) {
-      errors.push(`${file.name}: .${ext} boleh ditukar ke ${allowed.map((a) => a.toUpperCase()).join(" / ")} sahaja.`);
+    if (!possible.includes(ke)) {
+      errors.push(`${file.name}: .${ext} boleh ditukar ke ${possible.map((a) => a.toUpperCase()).join(" / ")} sahaja.`);
+      continue;
+    }
+    if (!available[ext]?.includes(ke)) {
+      errors.push(`${file.name}: ${ext === "pdf" && ke !== "pptx" ? NO_PDF_TOOL_MSG : NO_CONVERTER_MSG}`);
       continue;
     }
     if (file.size > MAX_BYTES) {
@@ -44,7 +49,7 @@ export async function POST(req: Request) {
       continue;
     }
     try {
-      const out = await convertFile(Buffer.from(await file.arrayBuffer()), ext, ke);
+      const out = await convertAny(Buffer.from(await file.arrayBuffer()), ext, ke);
       done.push(saveOutput(out, file.name.replace(/\.[^.]+$/, ""), ke, "tukar", null));
     } catch (e) {
       errors.push(`${file.name}: ${e instanceof Error ? e.message : "gagal ditukar"}`);

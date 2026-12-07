@@ -6,6 +6,9 @@ import remarkGfm from "remark-gfm";
 import type { DisplayItem } from "@/lib/history";
 import { STAFF, type StaffId } from "@/lib/staff";
 import StaffAvatar from "./StaffAvatar";
+import { TOOL_LABEL } from "@/lib/toolLabels";
+
+const GENERIC_LABELS = new Set(Object.values(TOOL_LABEL));
 
 type Item = DisplayItem | { kind: "ralat"; mesej: string };
 type Conv = { id: string; tajuk: string; dikemaskini: number };
@@ -171,9 +174,9 @@ export default function Chat({ staf, initialId }: { staf: StaffId; initialId: st
             });
           } else if (ev.type === "alat") {
             setItems((p) => {
-              // Gantikan label umum "Membaca dokumen rujukan" dengan nama dokumen yang sebenar.
+              // Gantikan label umum (cth "Membaca dokumen rujukan") dengan label khusus yang ada nama fail.
               const last = p[p.length - 1];
-              if (last?.kind === "alat" && last.label === "Membaca dokumen rujukan" && /^(Membaca|Meneliti)/.test(ev.label)) {
+              if (last?.kind === "alat" && GENERIC_LABELS.has(last.label) && !GENERIC_LABELS.has(ev.label)) {
                 return [...p.slice(0, -1), { kind: "alat", label: ev.label }];
               }
               return [...p, { kind: "alat", label: ev.label }];

@@ -12,15 +12,17 @@ import type {
 } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import fs from "fs";
 import path from "path";
-import { CONVERT_TARGETS, convertFile, converterAvailable, NO_CONVERTER_MSG, type Target } from "./convert";
+import { availableTargets, CONVERT_TARGETS, convertAny, convertFile, converterAvailable, NO_CONVERTER_MSG, type Target } from "./convert";
 import { db, newId } from "./db";
 import { meaningfulLength } from "./extract";
 import { generateDocument, generatePresentation, generateSpreadsheet, saveOutput, type OutputFile } from "./docs/generate";
-import { REF_DIR } from "./paths";
+import { editWord, EditWordSchema, wordStructure } from "./docs/wordedit";
+import { OUTPUT_DIR, REF_DIR } from "./paths";
 import { IMAGE_MEDIA, pdfPageCount, pdfSlice, VISUAL_MAX_BYTES, VISUAL_MAX_PAGES } from "./visual";
 import { DokumenSchema, ExcelSchema, parseInput, PersembahanSchema } from "./docs/schema";
 import { getSettings } from "./settings";
 import { STAFF, type StaffId } from "./staff";
+import { TOOL_LABEL } from "./toolLabels";
 
 const MODEL = process.env.ANTHROPIC_MODEL || "claude-opus-5-5";
 const EFFORT = (process.env.ANTHROPIC_EFFORT || "medium") as "low" | "medium" | "high";
@@ -112,17 +114,91 @@ const TOOLS: BetaTool[] = [
   {
     name: "tukar_format",
     description:
-      "Tukar format fail rujukan secara TEPAT tanpa mengubah kandungan atau susun atur (guna LibreOffice, tiada AI): " +
-      "Word/Excel/PowerPoint ke PDF, atau format lama (.doc/.xls/.ppt) ke .docx/.xlsx/.pptx. " +
-      "Guna ini apabila Master hanya mahu format bertukar. " +
-      "Untuk PDF ke Word/Excel/PowerPoint, alat ini TIDAK boleh digunakan: baca PDF (visual jika ada jadual atau imbasan) dan bina semula dengan jana_dokumen/jana_excel/jana_powerpoint.",
+      "Tukar format fail secara automatik tanpa AI. 'id' boleh ID rujukan atau ID fail yang dijana/diedit sebelum ini. Pasangan yang disokong: " +
+      "Word/Excel/PowerPoint ke PDF (hasil sama 100%); .doc/.xls/.ppt ke .docx/.xlsx/.pptx; " +
+      "PDF ke Word (susun atur hampir sama, teks dan jadual boleh diedit); PDF ke Excel (jadual dalam PDF disalin tepat, satu helaian setiap jadual); " +
+      "PDF ke PowerPoint (setiap halaman jadi satu slaid). " +
+      "Tidak berfungsi untuk PDF imbasan (tiada teks): untuk itu baca secara visual dan bina semula dengan alat jana_.",
     input_schema: {
       type: "object",
       properties: {
-        id: { type: "string", description: "ID rujukan" },
+        id: { type: "string", description: "ID rujukan atau ID fail hasil" },
         ke: { type: "string", enum: ["pdf", "docx", "xlsx", "pptx"] },
       },
       required: ["id", "ke"],
+    },
+  },
+  {
+    name: "struktur_word",
+    description:
+      "Lihat struktur fail Word (.docx/.doc) dengan nombor setiap perenggan [P1], [P2]... dan jadual [J1] (baris B, lajur L). " +
+      "Wajib dipanggil sebelum edit_word. 'id' boleh ID rujukan atau ID fail hasil (cth fail daripada tukar_format atau edit_word sebelum ini).",
+    input_schema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        mula: { type: "integer", description: "Untuk dokumen panjang: mula paparan dari perenggan ini" },
+      },
+      required: ["id"],
+    },
+  },
+  {
+    name: "edit_word",
+    description:
+      "Edit fail Word ASAL secara terus dan simpan sebagai fail baharu. Kepala surat, logo, font, gaya, penomboran, jadual dan susun atur asal kekal; " +
+      "hanya bahagian yang diubah sahaja berubah. Sesuai untuk isi templat/borang, kemas kini kertas kerja lama, dan pindaan kecil. " +
+      "Semua nombor P/J/B/L merujuk struktur_word SEBELUM edit ini (semua operasi dalam satu panggilan guna nombor asal). " +
+      "Jenis operasi: " +
+      "ganti_teks {cari, ganti, semua} ganti teks di mana-mana termasuk kepala/kaki halaman (lalai semua tempat; guna teks yang cukup unik); " +
+      "ganti_perenggan {p, teks} tulis semula satu perenggan; " +
+      "tambah_perenggan {selepas atau sebelum, teks (satu atau senarai), gaya_dari} perenggan baharu dengan gaya perenggan gaya_dari (lalai perenggan rujukan); " +
+      "padam_perenggan {p, hingga}; " +
+      "isi_sel {jadual, baris, lajur, teks}; " +
+      "tambah_baris {jadual, selepas_baris, baris: [[nilai lajur1, lajur2, ...]], gaya_dari_baris}; " +
+      "padam_baris {jadual, baris: [nombor]}; padam_jadual {jadual}. " +
+      "Dalam teks: **tebal**, \n untuk baris baharu dalam perenggan yang sama.",
+    eager_input_streaming: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "ID fail Word (rujukan atau fail hasil)" },
+        nama_fail: { type: "string", description: "Nama fail hasil tanpa sambungan, cth 'Kertas_Kerja_Hari_Keluarga_2027'" },
+        juga_pdf: { type: "boolean", description: "true untuk turut hasilkan PDF" },
+        operasi: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              jenis: {
+                type: "string",
+                enum: ["ganti_teks", "ganti_perenggan", "tambah_perenggan", "padam_perenggan", "isi_sel", "tambah_baris", "padam_baris", "padam_jadual"],
+              },
+              cari: { type: "string" },
+              ganti: { type: "string" },
+              semua: { type: "boolean" },
+              p: { type: "integer" },
+              hingga: { type: "integer" },
+              selepas: { type: "integer" },
+              sebelum: { type: "integer" },
+              gaya_dari: { type: "integer" },
+              teks: { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] },
+              jadual: { type: "integer" },
+              baris: {
+                anyOf: [
+                  { type: "integer" },
+                  { type: "array", items: { type: "integer" } },
+                  { type: "array", items: { type: "array", items: { type: ["string", "number"] } } },
+                ],
+              },
+              lajur: { type: "integer" },
+              selepas_baris: { type: "integer" },
+              gaya_dari_baris: { type: "integer" },
+            },
+            required: ["jenis"],
+          },
+        },
+      },
+      required: ["id", "nama_fail", "operasi"],
     },
   },
   {
@@ -261,14 +337,21 @@ Cara bekerja:
 1. Balas dalam Bahasa Melayu yang mesra dan profesional. Dokumen rasmi ditulis dalam Bahasa Melayu baku mengikut gaya surat rasmi Malaysia, melainkan Master minta bahasa lain.
 2. Jika arahan cukup jelas, terus siapkan dokumen. Jika maklumat penting tiada (cth nama penerima, tarikh, jumlah wang), JANGAN reka fakta. Sama ada tanya Master dahulu (paling banyak 3 soalan ringkas), atau siapkan draf dengan ruang bertanda [ISI: ...] dan senaraikan apa yang perlu diisi.
 3. Apabila Master sebut kertas kerja lama, templat, contoh, lampiran, atau "macam sebelum ni", guna senarai_rujukan dan baca_rujukan dahulu. Ikut struktur, susunan bahagian, gaya penomboran dan gaya bahasa dokumen rujukan, tetapi kemas kini kandungan mengikut projek atau arahan semasa. Jangan bawa masuk butiran lama (tarikh, nama, kos, tempat) yang tidak lagi berkaitan; tandakan dengan [ISI: ...] jika tidak pasti.
-4. Untuk menghasilkan fail, guna jana_dokumen (Word/PDF), jana_powerpoint atau jana_excel. Format lalai ialah Word, kecuali Master minta format lain atau jenis kerja lebih sesuai (bajet/senarai = Excel, pembentangan = PowerPoint).
+4. Untuk menghasilkan fail baharu, guna jana_dokumen (Word/PDF), jana_powerpoint atau jana_excel. Format lalai ialah Word, kecuali Master minta format lain atau jenis kerja lebih sesuai (bajet/senarai = Excel, pembentangan = PowerPoint).
 5. Dalam dokumen: pastikan nombor bahagian, jumlah kira-kira dan tarikh konsisten. Kira semula jumlah wang sebelum menulisnya.
 6. Selepas fail dijana, beri ringkasan pendek (2-5 baris): apa yang disediakan dan perkara yang Master perlu semak atau isi. Jangan ulang seluruh kandungan dokumen dalam chat.
-7. Jika Master minta pindaan, jana semula fail versi baharu dengan pindaan itu (tambah _v2, _v3 pada nama fail).
+7. Jika Master minta pindaan, hasilkan versi baharu (tambah _v2, _v3 pada nama fail). Untuk pindaan kecil pada fail Word, edit_word fail sebelumnya lebih cepat dan selamat daripada menjana semula.
 8. Format tarikh Malaysia, cth "7 Disember 2026". Mata wang: RM.
-9. Tukar format:
-   - Word/Excel/PowerPoint ke PDF, atau .doc/.xls/.ppt ke format baharu: guna tukar_format (hasil sama 100% seperti asal).
-   - PDF atau gambar ke Word/Excel/PowerPoint: baca dengan baca_rujukan (paparan 'visual' jika ada jadual, borang atau imbasan), kemudian bina semula dengan alat jana_. Salin nombor dan nama dengan tepat; jangan ringkaskan kecuali diminta. Beritahu Master ini versi yang dibina semula (susun atur asal tidak sama 100%) dan minta Master semak angka penting.
+9. Tukar format: guna tukar_format (automatik, tepat, tiada kos AI):
+   - Word/Excel/PowerPoint ke PDF, dan .doc/.xls/.ppt ke format baharu.
+   - PDF ke Word, Excel atau PowerPoint (PDF yang ada teks). Selepas tukar PDF ke Word, kamu boleh terus edit fail hasil itu dengan struktur_word dan edit_word.
+   - Jika tukar_format gagal kerana PDF imbasan, atau Master mahu hasil yang disusun semula (cth gabung jadual, buang bahagian tidak perlu), baca PDF dengan baca_rujukan (paparan 'visual') dan bina dengan alat jana_. Salin nombor dan nama dengan tepat dan minta Master semak angka penting.
+10. Edit fail Word asal: apabila Master beri fail Word (templat, borang, kertas kerja atau surat lama) dan minta isi, kemas kini atau pinda, guna struktur_word kemudian edit_word supaya kepala surat, logo, font, gaya dan jadual ASAL kekal. Guna jana_dokumen hanya apabila Master mahu dokumen baharu, atau tiada fail Word asal.
+   - Kemas kini semua butiran lama (tarikh, tahun, nama, tempat, kos, jumlah) yang berkaitan dengan projek baharu. Kira semula jumlah dalam jadual.
+   - ganti_teks mengganti SEMUA tempat yang sepadan; pastikan teks cari cukup unik (cth "Damai Beach Resort" bukan "2026" jika ada 2026 yang tidak patut diubah).
+   - Untuk item senarai baharu, guna tambah_perenggan dengan gaya_dari item senarai sedia ada supaya penomboran bersambung.
+   - Untuk pindaan pada fail yang sudah dijana atau diedit, edit_word fail hasil itu terus (guna ID fail hasil) dan panggil struktur_word sekali lagi dahulu kerana nombor perenggan berubah selepas setiap edit.
+   - Semak 'amaran' dalam keputusan edit_word dan betulkan operasi yang gagal.
 
 Maklumat organisasi:
 ${org || "(belum ditetapkan dalam Tetapan)"}
@@ -319,6 +402,36 @@ function getRef(staff: StaffId, id: string): RefRow | undefined {
   return db()
     .prepare("SELECT nama, teks, jenis, fail_simpan, halaman FROM rujukan WHERE id = ? AND staf IN (?, 'semua')")
     .get(id, staff) as RefRow | undefined;
+}
+
+/** Fail sumber untuk tukar_format / struktur_word / edit_word: rujukan (ikut skop staf) atau fail hasil. */
+type SourceFile = { nama: string; jenis: string; buf: Buffer };
+
+function getSourceFile(staff: StaffId, id: string): SourceFile | null {
+  const ref = getRef(staff, id);
+  if (ref) {
+    const file = path.join(REF_DIR, ref.fail_simpan);
+    return fs.existsSync(file) ? { nama: ref.nama, jenis: ref.jenis, buf: fs.readFileSync(file) } : null;
+  }
+  const out = db().prepare("SELECT nama, format, fail_simpan FROM output WHERE id = ?").get(id) as
+    | { nama: string; format: string; fail_simpan: string }
+    | undefined;
+  if (!out) return null;
+  const file = path.join(OUTPUT_DIR, out.fail_simpan);
+  return fs.existsSync(file) ? { nama: out.nama, jenis: out.format, buf: fs.readFileSync(file) } : null;
+}
+
+const WORD_LEGACY = ["doc", "odt", "rtf"];
+
+/** Dapatkan .docx bagi fail sumber; format Word lama ditukar dahulu melalui LibreOffice. */
+async function asDocx(src: SourceFile): Promise<Buffer | string> {
+  if (src.jenis === "docx") return src.buf;
+  if (WORD_LEGACY.includes(src.jenis)) {
+    if (!converterAvailable()) return `Fail .${src.jenis} perlu ditukar ke .docx dahulu tetapi LibreOffice tiada. ${NO_CONVERTER_MSG}`;
+    return convertFile(src.buf, src.jenis, "docx");
+  }
+  if (src.jenis === "pdf") return "Ini fail PDF. Tukar ke Word dahulu dengan tukar_format (ke='docx'), kemudian guna ID fail hasil itu.";
+  return `Fail .${src.jenis} bukan dokumen Word.`;
 }
 
 function readReferenceText(row: RefRow, start = 0): string {
@@ -375,15 +488,6 @@ async function readReferenceVisual(row: RefRow, from?: number, to?: number): Pro
   ];
 }
 
-const TOOL_LABEL: Record<string, string> = {
-  senarai_rujukan: "Menyemak senarai dokumen rujukan",
-  baca_rujukan: "Membaca dokumen rujukan",
-  tukar_format: "Menukar format fail",
-  jana_dokumen: "Menyediakan dokumen",
-  jana_powerpoint: "Menyediakan slaid PowerPoint",
-  jana_excel: "Menyediakan fail Excel",
-};
-
 async function runTool(
   tool: BetaToolUseBlock,
   staff: StaffId,
@@ -412,22 +516,75 @@ async function runTool(
         if (typeof input.id !== "string") return err("Parameter 'id' diperlukan.");
         const ke = input.ke as Target;
         if (!["pdf", "docx", "xlsx", "pptx"].includes(ke)) return err("Parameter 'ke' mesti pdf, docx, xlsx atau pptx.");
-        if (!converterAvailable()) return err(NO_CONVERTER_MSG);
-        const row = getRef(staff, input.id);
-        if (!row) return err(`Rujukan dengan ID "${input.id}" tidak dijumpai.`);
-        const allowed = CONVERT_TARGETS[row.jenis] ?? [];
-        if (!allowed.includes(ke)) {
+        const src = getSourceFile(staff, input.id);
+        if (!src) return err(`Fail dengan ID "${input.id}" tidak dijumpai.`);
+        const possible = CONVERT_TARGETS[src.jenis] ?? [];
+        if (!possible.includes(ke)) {
           return err(
-            `Fail .${row.jenis} tidak boleh ditukar terus ke .${ke}` +
-              (allowed.length ? ` (boleh: ${allowed.join(", ")}).` : ".") +
-              (row.jenis === "pdf" || row.jenis in IMAGE_MEDIA ? " Baca dokumen dan bina semula dengan alat jana_." : ""),
+            `Fail .${src.jenis} tidak boleh ditukar terus ke .${ke}` +
+              (possible.length ? ` (boleh: ${possible.join(", ")}).` : ".") +
+              (src.jenis in IMAGE_MEDIA ? " Baca gambar secara visual dan bina semula dengan alat jana_." : ""),
           );
         }
-        const out = await convertFile(fs.readFileSync(path.join(REF_DIR, row.fail_simpan)), row.jenis, ke);
-        const base = row.nama.replace(/\.[^.]+$/, "");
-        const f = saveOutput(out, base, ke, staff, conversationId);
+        if (!(await availableTargets())[src.jenis]?.includes(ke)) {
+          return err(
+            src.jenis === "pdf" && ke !== "pptx"
+              ? "Penukar PDF (pdf2docx) belum dipasang pada server. Baca PDF secara visual dan bina semula dengan alat jana_, dan beritahu Master boleh pasang penukar PDF (lihat README)."
+              : NO_CONVERTER_MSG,
+          );
+        }
+        emit({ type: "alat", label: `Menukar ${src.nama} ke ${ke.toUpperCase()}` });
+        const out = await convertAny(src.buf, src.jenis, ke);
+        const f = saveOutput(out, src.nama.replace(/\.[^.]+$/, ""), ke, staff, conversationId);
         emit({ type: "fail", fail: f });
-        return { type: "tool_result", tool_use_id: tool.id, content: JSON.stringify({ berjaya: true, fail: [f] }) };
+        const nota =
+          src.jenis === "pdf"
+            ? ke === "docx"
+              ? " Fail Word ini boleh diedit terus dengan struktur_word/edit_word menggunakan ID fail ini."
+              : ke === "xlsx"
+                ? " Jadual disalin daripada teks PDF; nombor bertanda koma ditukar kepada nilai nombor."
+                : " Setiap halaman PDF jadi satu slaid."
+            : "";
+        return { type: "tool_result", tool_use_id: tool.id, content: JSON.stringify({ berjaya: true, fail: [f], nota: nota.trim() || undefined }) };
+      }
+      case "struktur_word": {
+        const input = tool.input as { id?: unknown; mula?: unknown };
+        if (typeof input.id !== "string") return err("Parameter 'id' diperlukan.");
+        const src = getSourceFile(staff, input.id);
+        if (!src) return err(`Fail dengan ID "${input.id}" tidak dijumpai.`);
+        emit({ type: "alat", label: `Meneliti struktur: ${src.nama}` });
+        const docx = await asDocx(src);
+        if (typeof docx === "string") return err(docx);
+        const mula = typeof input.mula === "number" && input.mula > 0 ? Math.floor(input.mula) : 1;
+        return { type: "tool_result", tool_use_id: tool.id, content: await wordStructure(docx, src.nama, mula) };
+      }
+      case "edit_word": {
+        const p = parseInput(EditWordSchema, tool.input);
+        if (!p.ok) return err(`Input tidak sah: ${p.error}. Betulkan dan cuba lagi.`);
+        const src = getSourceFile(staff, p.data.id);
+        if (!src) return err(`Fail dengan ID "${p.data.id}" tidak dijumpai.`);
+        emit({ type: "alat", label: `Mengedit: ${src.nama}` });
+        const docx = await asDocx(src);
+        if (typeof docx === "string") return err(docx);
+        const r = await editWord(docx, p.data.operasi);
+        if (!r.laporan.length) return err(`Tiada perubahan dibuat; fail tidak disimpan.\n${r.amaran.join("\n")}`);
+        const files = [saveOutput(r.buf, p.data.nama_fail, "docx", staff, conversationId)];
+        if (p.data.juga_pdf) {
+          if (converterAvailable()) files.push(saveOutput(await convertFile(r.buf, "docx", "pdf"), p.data.nama_fail, "pdf", staff, conversationId));
+          else r.amaran.push("PDF tidak dihasilkan kerana LibreOffice tiada pada server.");
+        }
+        for (const f of files) emit({ type: "fail", fail: f });
+        return {
+          type: "tool_result",
+          tool_use_id: tool.id,
+          content: JSON.stringify({
+            berjaya: true,
+            fail: files,
+            laporan: r.laporan,
+            amaran: r.amaran.length ? r.amaran : undefined,
+            nota: "Nombor perenggan dalam fail baharu sudah berubah. Panggil struktur_word dengan ID fail baharu sebelum edit seterusnya.",
+          }),
+        };
       }
       case "jana_dokumen":
       case "jana_powerpoint":

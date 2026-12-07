@@ -10,7 +10,7 @@ type OutFile = { id: string; nama: string; format: string; saiz: number };
 const LABEL: Record<Target, string> = { pdf: "PDF", docx: "Word (.docx)", xlsx: "Excel (.xlsx)", pptx: "PowerPoint (.pptx)" };
 
 export default function TukarPage() {
-  const [info, setInfo] = useState<{ tersedia: boolean; sasaran: Record<string, Target[]> } | null>(null);
+  const [info, setInfo] = useState<{ sasaran: Record<string, Target[]>; libreoffice: boolean; penukarPdf: boolean } | null>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [ke, setKe] = useState<Target>("pdf");
   const [busy, setBusy] = useState(false);
@@ -66,19 +66,30 @@ export default function TukarPage() {
         <header>
           <h1 className="text-2xl font-semibold text-brand">Tukar Format</h1>
           <p className="text-gray-600 mt-1 text-sm">
-            Tukar fail dengan tepat, tanpa AI dan tanpa kos. Susun atur, font dan gambar kekal sama seperti fail asal.
+            Tukar fail secara automatik, tanpa AI dan tanpa kos. Word/Excel/PowerPoint ke PDF kekal 100% sama seperti fail asal.
+            PDF ke Word/Excel/PowerPoint mengekalkan teks, jadual dan susun atur sedekat mungkin, dan hasilnya boleh diedit.
           </p>
         </header>
 
-        {!info.tersedia ? (
+        {!info.libreoffice && (
           <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5 text-sm space-y-2">
             <p className="font-semibold">LibreOffice belum dipasang pada server.</p>
             <p>
-              Fungsi ini memerlukan LibreOffice (percuma). Muat turun di libreoffice.org dan pasang pada komputer atau server yang
-              menjalankan sistem ini, kemudian mulakan semula sistem. Lihat README untuk panduan.
+              Tanpa LibreOffice, Word/Excel/PowerPoint ke PDF, format lama (.doc, .xls, .ppt) dan PDF ke PowerPoint tidak tersedia.
+              Muat turun LibreOffice (percuma) di libreoffice.org, pasang, kemudian mulakan semula sistem. Lihat README.
             </p>
           </div>
-        ) : (
+        )}
+        {!info.penukarPdf && (
+          <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5 text-sm space-y-2">
+            <p className="font-semibold">Penukar PDF ke Word/Excel belum dipasang.</p>
+            <p>
+              Pasang Python, kemudian jalankan <code className="bg-white px-1 rounded">pip install pdf2docx</code> dan mulakan semula sistem.
+              Lihat README.
+            </p>
+          </div>
+        )}
+        {Object.keys(info.sasaran).length > 0 && (
           <div className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4">
             <div
               onClick={() => inputRef.current?.click()}
@@ -91,7 +102,7 @@ export default function TukarPage() {
             >
               <p className="text-3xl">🔄</p>
               <p className="font-medium mt-2">Klik atau seret fail ke sini</p>
-              <p className="text-xs text-gray-500 mt-1">Word, Excel, PowerPoint, termasuk format lama (.doc, .xls, .ppt)</p>
+              <p className="text-xs text-gray-500 mt-1">PDF, Word, Excel, PowerPoint, termasuk format lama (.doc, .xls, .ppt)</p>
               <input
                 ref={inputRef}
                 type="file"
@@ -157,11 +168,11 @@ export default function TukarPage() {
         )}
 
         <div className="rounded-2xl bg-brand-50 border border-brand-100 p-5 text-sm space-y-2">
-          <p className="font-semibold text-brand">PDF ke Word, Excel atau PowerPoint?</p>
+          <p className="font-semibold text-brand">PDF imbasan, atau mahu hasil yang lebih kemas?</p>
           <p className="text-gray-700">
-            PDF tidak boleh ditukar terus dengan tepat. Lampirkan PDF dalam chat staf (📎) dan minta, contohnya
-            <i> &quot;tukar jadual dalam PDF ni ke Excel&quot;</i>. Staf akan baca halaman PDF secara visual (termasuk PDF imbasan) dan
-            bina semula dalam format yang diminta.
+            PDF imbasan (gambar sahaja) tidak boleh ditukar di sini. Lampirkan dalam chat staf (📎) dan minta, contohnya
+            <i> &quot;taip semula surat ni dalam Word&quot;</i> atau <i>&quot;salin jadual dalam PDF ni ke Excel&quot;</i>. Staf akan baca PDF
+            secara visual dan bina semula. Staf juga boleh tukar PDF ke Word kemudian terus edit isinya untuk kau.
           </p>
           <Link href="/staf/admin" className="inline-block text-brand font-medium hover:underline">Buka Staf Admin →</Link>
         </div>

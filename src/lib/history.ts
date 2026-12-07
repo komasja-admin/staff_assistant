@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { TOOL_LABEL } from "./toolLabels";
 
 /** Item paparan untuk skrin chat. */
 export type DisplayItem =
@@ -6,15 +7,6 @@ export type DisplayItem =
   | { kind: "assistant"; teks: string }
   | { kind: "alat"; label: string }
   | { kind: "fail"; fail: { id: string; nama: string; format: string; saiz: number } };
-
-const TOOL_LABEL: Record<string, string> = {
-  senarai_rujukan: "Menyemak senarai dokumen rujukan",
-  baca_rujukan: "Membaca dokumen rujukan",
-  tukar_format: "Menukar format fail",
-  jana_dokumen: "Menyediakan dokumen",
-  jana_powerpoint: "Menyediakan slaid PowerPoint",
-  jana_excel: "Menyediakan fail Excel",
-};
 
 type Block = { type: string; text?: string; name?: string; content?: unknown; is_error?: boolean };
 
