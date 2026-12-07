@@ -7,6 +7,8 @@ export const TOOL_LABEL: Record<string, string> = {
   edit_word: "Mengedit fail Word asal",
   struktur_excel: "Meneliti isi fail Excel",
   edit_excel: "Mengedit fail Excel asal",
+  struktur_powerpoint: "Meneliti isi slaid PowerPoint",
+  edit_powerpoint: "Mengedit fail PowerPoint asal",
   jana_dokumen: "Menyediakan dokumen",
   jana_powerpoint: "Menyediakan slaid PowerPoint",
   jana_excel: "Menyediakan fail Excel",

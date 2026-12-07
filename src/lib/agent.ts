@@ -15,8 +15,9 @@ import path from "path";
 import { availableTargets, CONVERT_TARGETS, convertAny, convertFile, converterAvailable, NO_CONVERTER_MSG, recalcXlsx, type Target } from "./convert";
 import { cachedFormulaValues, editExcel, EditExcelSchema, excelStructure, hasUncachedFormulas } from "./docs/exceledit";
 import { db, newId } from "./db";
-import { meaningfulLength } from "./extract";
+import { extractText, meaningfulLength } from "./extract";
 import { generateDocument, generatePresentation, generateSpreadsheet, saveOutput, type OutputFile } from "./docs/generate";
+import { editPpt, EditPptSchema, pptStructure } from "./docs/pptedit";
 import { editWord, EditWordSchema, wordStructure } from "./docs/wordedit";
 import { OUTPUT_DIR, REF_DIR } from "./paths";
 import { IMAGE_MEDIA, pdfPageCount, pdfSlice, VISUAL_MAX_BYTES, VISUAL_MAX_PAGES } from "./visual";
@@ -103,7 +104,7 @@ const TOOLS: BetaTool[] = [
     input_schema: {
       type: "object",
       properties: {
-        id: { type: "string", description: "ID rujukan" },
+        id: { type: "string", description: "ID rujukan, atau ID fail hasil untuk menyemak hasil kerja sendiri" },
         paparan: { type: "string", enum: ["teks", "visual"] },
         mula: { type: "integer", description: "Untuk paparan teks: kedudukan aksara untuk sambung membaca (lalai 0)" },
         halaman_mula: { type: "integer", description: "Untuk paparan visual: halaman pertama (bermula 1)" },
@@ -275,6 +276,66 @@ const TOOLS: BetaTool[] = [
     },
   },
   {
+    name: "struktur_powerpoint",
+    description:
+      "Lihat isi fail PowerPoint (.pptx/.ppt) slaid demi slaid: setiap bentuk [S<slaid> B<bentuk>] (tajuk, kandungan, kotak teks, jadual) " +
+      "dan nota penceramah. Wajib dipanggil sebelum edit_powerpoint. 'id' boleh ID rujukan atau ID fail hasil.",
+    input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+  },
+  {
+    name: "edit_powerpoint",
+    description:
+      "Edit fail PowerPoint ASAL secara terus dan simpan sebagai fail baharu. Tema, reka bentuk, warna, logo, gambar, animasi dan susun atur kekal; " +
+      "hanya teks dan susunan slaid yang diubah. Sesuai untuk kemas kini slaid pembentangan lama dengan data baharu. " +
+      "Operasi dijalankan MENGIKUT URUTAN; nombor slaid merujuk keadaan selepas operasi sebelumnya (salin/padam/pindah slaid mengubah nombor). " +
+      "Jenis operasi: " +
+      "ganti_teks {cari, ganti} dalam semua slaid; " +
+      "isi_bentuk {slaid, bentuk, teks} ganti seluruh teks satu bentuk: setiap baris = satu poin, '- ' di depan = sub-poin, **tebal**; " +
+      "isi_sel {slaid, bentuk, baris, lajur, teks}; tambah_baris {slaid, bentuk, selepas_baris, baris: [[...]]}; padam_baris {slaid, bentuk, baris: [nombor]}; " +
+      "salin_slaid {slaid, letak_selepas} salin slaid (reka bentuk sama) untuk diisi kandungan lain, salinan diletak selepas slaid asal secara lalai; " +
+      "padam_slaid {slaid}; pindah_slaid {slaid, ke}; nota {slaid, teks} nota penceramah. " +
+      "Pastikan teks baharu lebih kurang sama panjang supaya muat dalam slaid.",
+    eager_input_streaming: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "ID fail PowerPoint (rujukan atau fail hasil)" },
+        nama_fail: { type: "string", description: "Nama fail hasil tanpa sambungan" },
+        juga_pdf: { type: "boolean", description: "true untuk turut hasilkan PDF" },
+        operasi: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              jenis: {
+                type: "string",
+                enum: ["ganti_teks", "isi_bentuk", "isi_sel", "tambah_baris", "padam_baris", "salin_slaid", "padam_slaid", "pindah_slaid", "nota"],
+              },
+              cari: { type: "string" },
+              ganti: { type: "string" },
+              slaid: { type: "integer" },
+              bentuk: { type: "integer" },
+              teks: { type: "string" },
+              baris: {
+                anyOf: [
+                  { type: "integer" },
+                  { type: "array", items: { type: "integer" } },
+                  { type: "array", items: { type: "array", items: { type: ["string", "number"] } } },
+                ],
+              },
+              lajur: { type: "integer" },
+              selepas_baris: { type: "integer" },
+              letak_selepas: { type: "integer" },
+              ke: { type: "integer" },
+            },
+            required: ["jenis"],
+          },
+        },
+      },
+      required: ["id", "nama_fail", "operasi"],
+    },
+  },
+  {
     name: "jana_dokumen",
     description:
       "Hasilkan dokumen Word (.docx) dan/atau PDF yang siap untuk dimuat turun: memo, surat, kertas kerja, minit mesyuarat, laporan, SOP, notis. " +
@@ -413,7 +474,7 @@ Cara bekerja:
 4. Untuk menghasilkan fail baharu, guna jana_dokumen (Word/PDF), jana_powerpoint atau jana_excel. Format lalai ialah Word, kecuali Master minta format lain atau jenis kerja lebih sesuai (bajet/senarai = Excel, pembentangan = PowerPoint).
 5. Dalam dokumen: pastikan nombor bahagian, jumlah kira-kira dan tarikh konsisten. Kira semula jumlah wang sebelum menulisnya.
 6. Selepas fail dijana, beri ringkasan pendek (2-5 baris): apa yang disediakan dan perkara yang Master perlu semak atau isi. Jangan ulang seluruh kandungan dokumen dalam chat.
-7. Jika Master minta pindaan, hasilkan versi baharu (tambah _v2, _v3 pada nama fail). Untuk pindaan kecil pada fail Word atau Excel, edit_word/edit_excel fail sebelumnya lebih cepat dan selamat daripada menjana semula.
+7. Jika Master minta pindaan, hasilkan versi baharu (tambah _v2, _v3 pada nama fail). Untuk pindaan kecil pada fail Word, Excel atau PowerPoint, edit_word/edit_excel/edit_powerpoint fail sebelumnya lebih cepat dan selamat daripada menjana semula.
 8. Format tarikh Malaysia, cth "7 Disember 2026". Mata wang: RM.
 9. Tukar format: guna tukar_format (automatik, tepat, tiada kos AI):
    - Word/Excel/PowerPoint ke PDF, dan .doc/.xls/.ppt ke format baharu.
@@ -430,6 +491,9 @@ Cara bekerja:
    - Tulis formula sendiri untuk baris baharu jika baris lain dalam lajur itu ada formula (cth '=C9*D9').
    - Selepas edit, panggil struktur_excel pada fail hasil untuk semak jumlah yang dikira semula sebelum melaporkan kepada Master.
 
+12. Edit fail PowerPoint asal: apabila Master beri slaid lama dan minta kemas kini, guna struktur_powerpoint kemudian edit_powerpoint supaya tema dan reka bentuk asal kekal. Guna jana_powerpoint hanya untuk pembentangan baharu.
+   - Untuk slaid tambahan dengan reka bentuk yang sama, salin_slaid slaid yang paling serupa kemudian isi_bentuk pada salinan itu.
+   - Selepas edit, semak hasil secara visual dengan baca_rujukan (paparan 'visual', guna ID fail hasil) jika teks banyak berubah, untuk pastikan ia masih muat dalam slaid.
 Maklumat organisasi:
 ${org || "(belum ditetapkan dalam Tetapan)"}
 
@@ -473,7 +537,7 @@ function listReferences(staff: StaffId): string {
   );
 }
 
-type RefRow = { nama: string; teks: string; jenis: string; fail_simpan: string; halaman: number | null };
+type RefRow = { nama: string; teks: string; jenis: string; fail_simpan: string; halaman: number | null; folder?: string };
 
 function getRef(staff: StaffId, id: string): RefRow | undefined {
   return db()
@@ -524,6 +588,29 @@ async function asXlsx(src: SourceFile): Promise<Buffer | string> {
   return `Fail .${src.jenis} bukan fail Excel.`;
 }
 
+const SLIDE_CONVERTIBLE = ["ppt", "odp"];
+
+/** Dapatkan .pptx bagi fail sumber; format lama ditukar dahulu melalui LibreOffice. */
+async function asPptx(src: SourceFile): Promise<Buffer | string> {
+  if (src.jenis === "pptx") return src.buf;
+  if (SLIDE_CONVERTIBLE.includes(src.jenis)) {
+    if (!converterAvailable()) return `Fail .${src.jenis} perlu ditukar ke .pptx dahulu tetapi LibreOffice tiada. ${NO_CONVERTER_MSG}`;
+    return convertFile(src.buf, src.jenis, "pptx");
+  }
+  return `Fail .${src.jenis} bukan fail PowerPoint.`;
+}
+
+/** Fail hasil (output) dibaca seperti rujukan, supaya staf boleh semak hasil kerjanya sendiri. */
+async function getOutputAsRef(id: string): Promise<RefRow | undefined> {
+  const o = db().prepare("SELECT nama, format, fail_simpan FROM output WHERE id = ?").get(id) as
+    | { nama: string; format: string; fail_simpan: string }
+    | undefined;
+  if (!o) return undefined;
+  const file = path.join(OUTPUT_DIR, o.fail_simpan);
+  const teks = fs.existsSync(file) ? await extractText(o.nama, fs.readFileSync(file)).catch(() => "") : "";
+  return { nama: o.nama, teks, jenis: o.format, fail_simpan: o.fail_simpan, halaman: null, folder: OUTPUT_DIR };
+}
+
 function readReferenceText(row: RefRow, start = 0): string {
   const from = Math.max(0, start);
   const chunk = row.teks.slice(from, from + READ_CHUNK);
@@ -539,7 +626,7 @@ function readReferenceText(row: RefRow, start = 0): string {
 type VisualContent = Array<BetaTextBlockParam | BetaImageBlockParam | BetaRequestDocumentBlock>;
 
 async function readReferenceVisual(row: RefRow, from?: number, to?: number): Promise<VisualContent | string> {
-  const file = path.join(REF_DIR, row.fail_simpan);
+  const file = path.join(row.folder ?? REF_DIR, row.fail_simpan);
   if (!fs.existsSync(file)) return "Fail asal rujukan ini tidak dijumpai pada server.";
   let buf: Buffer = fs.readFileSync(file);
 
@@ -592,8 +679,8 @@ async function runTool(
       case "baca_rujukan": {
         const input = tool.input as { id?: unknown; paparan?: unknown; mula?: unknown; halaman_mula?: unknown; halaman_akhir?: unknown };
         if (typeof input.id !== "string") return err("Parameter 'id' diperlukan.");
-        const row = getRef(staff, input.id);
-        if (!row) return err(`Rujukan dengan ID "${input.id}" tidak dijumpai.`);
+        const row = getRef(staff, input.id) ?? (await getOutputAsRef(input.id));
+        if (!row) return err(`Rujukan atau fail dengan ID "${input.id}" tidak dijumpai.`);
         const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.floor(v) : undefined);
         const visual = input.paparan === "visual" || row.jenis in IMAGE_MEDIA;
         emit({ type: "alat", label: `${visual ? "Meneliti (visual)" : "Membaca"}: ${row.nama}` });
@@ -721,6 +808,44 @@ async function runTool(
             laporan: r.laporan,
             amaran: r.amaran.length ? r.amaran : undefined,
             nota: "Formula akan dikira semula bila fail dibuka. Panggil struktur_excel dengan ID fail baharu untuk semak jumlah.",
+          }),
+        };
+      }
+      case "struktur_powerpoint": {
+        const input = tool.input as { id?: unknown };
+        if (typeof input.id !== "string") return err("Parameter 'id' diperlukan.");
+        const src = getSourceFile(staff, input.id);
+        if (!src) return err(`Fail dengan ID "${input.id}" tidak dijumpai.`);
+        emit({ type: "alat", label: `Meneliti struktur: ${src.nama}` });
+        const pptx = await asPptx(src);
+        if (typeof pptx === "string") return err(pptx);
+        return { type: "tool_result", tool_use_id: tool.id, content: await pptStructure(pptx, src.nama) };
+      }
+      case "edit_powerpoint": {
+        const p = parseInput(EditPptSchema, tool.input);
+        if (!p.ok) return err(`Input tidak sah: ${p.error}. Betulkan dan cuba lagi.`);
+        const src = getSourceFile(staff, p.data.id);
+        if (!src) return err(`Fail dengan ID "${p.data.id}" tidak dijumpai.`);
+        emit({ type: "alat", label: `Mengedit: ${src.nama}` });
+        const pptx = await asPptx(src);
+        if (typeof pptx === "string") return err(pptx);
+        const r = await editPpt(pptx, p.data.operasi);
+        if (!r.laporan.length) return err(`Tiada perubahan dibuat; fail tidak disimpan.\n${r.amaran.join("\n")}`);
+        const files = [saveOutput(r.buf, p.data.nama_fail, "pptx", staff, conversationId)];
+        if (p.data.juga_pdf) {
+          if (converterAvailable()) files.push(saveOutput(await convertFile(r.buf, "pptx", "pdf"), p.data.nama_fail, "pdf", staff, conversationId));
+          else r.amaran.push("PDF tidak dihasilkan kerana LibreOffice tiada pada server.");
+        }
+        for (const f of files) emit({ type: "fail", fail: f });
+        return {
+          type: "tool_result",
+          tool_use_id: tool.id,
+          content: JSON.stringify({
+            berjaya: true,
+            fail: files,
+            laporan: r.laporan,
+            amaran: r.amaran.length ? r.amaran : undefined,
+            nota: "Untuk edit seterusnya, panggil struktur_powerpoint dengan ID fail baharu. Untuk semak rupa slaid, guna baca_rujukan paparan 'visual' dengan ID fail baharu.",
           }),
         };
       }
