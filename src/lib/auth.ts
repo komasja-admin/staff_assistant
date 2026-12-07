@@ -2,6 +2,7 @@ import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
+import { db } from "./db";
 
 const COOKIE = "staf_ai_sesi";
 const SESSION_HOURS = 12;
@@ -43,10 +44,44 @@ function safeEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(ha, hb);
 }
 
+// Kata laluan yang ditukar melalui halaman Tetapan disimpan dalam pangkalan data, bersama salinan
+// MASTER_PASSWORD_HASH (.env) pada masa itu. Jika .env kemudian diubah (cth lupa kata laluan dan jana
+// hash baru), nilai .env yang baharu digunakan semula.
+const KUNCI_HASH = "kata_laluan_hash";
+const KUNCI_ENV = "kata_laluan_env";
+
+function envHash(): string {
+  return process.env.MASTER_PASSWORD_HASH || "";
+}
+
+function activeHash(): string {
+  const rows = db()
+    .prepare("SELECT kunci, nilai FROM tetapan WHERE kunci IN (?, ?)")
+    .all(KUNCI_HASH, KUNCI_ENV) as { kunci: string; nilai: string }[];
+  const m = Object.fromEntries(rows.map((r) => [r.kunci, r.nilai]));
+  if (m[KUNCI_HASH] && m[KUNCI_ENV] === envHash()) return m[KUNCI_HASH];
+  return envHash();
+}
+
+export function masterUsername(): string {
+  return process.env.MASTER_USERNAME || "master";
+}
+
+export async function setMasterPassword(password: string) {
+  const hash = await bcrypt.hash(password, 12);
+  const stmt = db().prepare(
+    "INSERT INTO tetapan (kunci, nilai) VALUES (?, ?) ON CONFLICT(kunci) DO UPDATE SET nilai = excluded.nilai",
+  );
+  db().transaction(() => {
+    stmt.run(KUNCI_HASH, hash);
+    stmt.run(KUNCI_ENV, envHash());
+  })();
+}
+
 export async function checkCredentials(username: string, password: string): Promise<boolean> {
-  const expectedUser = process.env.MASTER_USERNAME || "master";
+  const expectedUser = masterUsername();
   const userOk = safeEqual(username, expectedUser);
-  const hash = process.env.MASTER_PASSWORD_HASH;
+  const hash = activeHash();
   let passOk = false;
   if (hash) {
     passOk = await bcrypt.compare(password, hash);

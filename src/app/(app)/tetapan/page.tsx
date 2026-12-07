@@ -119,6 +119,68 @@ export default function TetapanPage() {
           {saved && <span className="text-sm text-brand">{saved}</span>}
         </div>
       </form>
+      <KataLaluan />
     </div>
+  );
+}
+
+function KataLaluan() {
+  const [lama, setLama] = useState("");
+  const [baru, setBaru] = useState("");
+  const [ulang, setUlang] = useState("");
+  const [mesej, setMesej] = useState<{ ok: boolean; teks: string } | null>(null);
+  const [sibuk, setSibuk] = useState(false);
+
+  async function tukar(e: React.FormEvent) {
+    e.preventDefault();
+    if (baru !== ulang) return setMesej({ ok: false, teks: "Kata laluan baharu dan ulangannya tidak sama." });
+    setSibuk(true);
+    setMesej(null);
+    try {
+      const r = await fetch("/api/kata-laluan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lama, baru }),
+      });
+      if (r.status === 401) return void (window.location.href = "/login");
+      const d = (await r.json().catch(() => ({}))) as { ralat?: string };
+      if (!r.ok) return setMesej({ ok: false, teks: d.ralat || "Gagal menukar kata laluan." });
+      setLama("");
+      setBaru("");
+      setUlang("");
+      setMesej({ ok: true, teks: "Kata laluan ditukar ✅ Guna kata laluan baharu ini pada log masuk akan datang." });
+    } finally {
+      setSibuk(false);
+    }
+  }
+
+  const input = "mt-1 w-full rounded-lg border border-gray-300 px-3 py-2";
+  return (
+    <form onSubmit={tukar} className="max-w-3xl mx-auto px-6 md:px-10 pb-10">
+      <section className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4">
+        <h2 className="font-semibold">Tukar kata laluan</h2>
+        <label className="block text-sm">
+          <span className="font-medium">Kata laluan semasa</span>
+          <input type="password" autoComplete="current-password" required value={lama} onChange={(e) => setLama(e.target.value)} className={input} />
+        </label>
+        <div className="grid gap-4 md:grid-cols-2">
+          <label className="block text-sm">
+            <span className="font-medium">Kata laluan baharu</span>
+            <input type="password" autoComplete="new-password" required minLength={8} value={baru} onChange={(e) => setBaru(e.target.value)} className={input} />
+          </label>
+          <label className="block text-sm">
+            <span className="font-medium">Ulang kata laluan baharu</span>
+            <input type="password" autoComplete="new-password" required minLength={8} value={ulang} onChange={(e) => setUlang(e.target.value)} className={input} />
+          </label>
+        </div>
+        <p className="text-xs text-gray-500">Sekurang-kurangnya 8 aksara.</p>
+        <div className="flex items-center gap-4">
+          <button disabled={sibuk} className="shrink-0 whitespace-nowrap rounded-lg border border-brand text-brand px-5 py-2 text-sm hover:bg-brand-50 disabled:opacity-50">
+            {sibuk ? "Menukar..." : "Tukar kata laluan"}
+          </button>
+          {mesej && <span className={`text-sm ${mesej.ok ? "text-brand" : "text-red-600"}`}>{mesej.teks}</span>}
+        </div>
+      </section>
+    </form>
   );
 }

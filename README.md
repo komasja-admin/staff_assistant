@@ -85,6 +85,18 @@ Buka http://localhost:3000 dan log masuk. Pergi ke **Tetapan** dan isi alamat, t
 
 Untuk port lain: `PORT=8080 npm start`.
 
+### Windows: guna ikon, tanpa PowerShell
+
+Selepas `.env` diisi, klik dua kali fail **`Mula.bat`** dalam folder sistem. Kali pertama ia memasang pakej dan
+membina sistem jika belum, dan menambah ikon **AI Staff Assistant** di Desktop. Selepas itu, klik ikon tersebut:
+sistem hidup dan pelayar terus dibuka. Satu tetingkap "JANGAN TUTUP" akan berada di taskbar; menutupnya menghentikan sistem.
+
+### Tukar kata laluan
+
+Dalam **Tetapan → Tukar kata laluan**. Jika terlupa kata laluan, jana hash baharu (`npm run hash-password -- 'kata-laluan'`),
+gantikan baris `MASTER_PASSWORD_HASH` dalam `.env` dan mulakan semula sistem. Hash baharu dalam `.env` mengatasi kata laluan
+yang ditukar melalui Tetapan.
+
 Jika dibuka melalui domain dengan HTTPS (contohnya di belakang Nginx), tetapkan `COOKIE_SECURE=true` dalam `.env`.
 
 ## Pasang di cloud (VPS) dengan satu arahan
@@ -142,8 +154,8 @@ sudo nano /opt/staff-assistant/.env       # ubah tetapan
 sudo systemctl restart staff-assistant    # mulakan semula selepas ubah tetapan
 ```
 
-Tukar kata laluan atau kunci API: jalankan semula `sudo bash scripts/pasang-server.sh` dan jawab **n** apabila ditanya
-"Kekalkan kata laluan dan kunci API sedia ada?". Semua sesi log masuk akan tamat.
+Tukar kunci API: jalankan semula `sudo bash scripts/pasang-server.sh` dan jawab **n** apabila ditanya
+"Kekalkan kata laluan dan kunci API sedia ada?". Semua sesi log masuk akan tamat. Kata laluan boleh ditukar terus dalam Tetapan.
 
 Skrip boleh dijalankan tanpa soalan dengan pemboleh ubah, contohnya
 `sudo MOD=domain DOMAIN=staf.contoh.com MASTER_USER=master MASTER_PASS='...' API_KEY='sk-ant-...' bash scripts/pasang-server.sh`
@@ -221,6 +233,7 @@ src/
   lib/docs/wordedit.ts  Edit fail Word asal (struktur perenggan/jadual, ganti teks, tambah/padam baris)
   lib/docs/exceledit.ts Edit fail Excel asal (isi sel, sisip/padam baris dengan kemas kini formula, julat, carta)
   lib/docs/pptedit.ts   Edit fail PowerPoint asal (teks bentuk, jadual, salin/padam/susun slaid, nota)
+Mula.bat                     Windows: hidupkan sistem, buka pelayar, tambah ikon Desktop
 scripts/pdf_tukar.py         Penukar PDF (Python)
 scripts/pasang-server.sh     Pemasangan automatik di VPS (systemd, Caddy/Tailscale, ufw, backup)
 scripts/kemas-kini.sh        Kemas kini di VPS (git pull, backup, build, tukar versi dengan selamat)

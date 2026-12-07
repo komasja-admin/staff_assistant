@@ -1,0 +1,3 @@
+# Fail .bat mesti kekal dengan hujung baris Windows (CRLF), termasuk dalam ZIP GitHub.
+*.bat -text
+*.ico binary
